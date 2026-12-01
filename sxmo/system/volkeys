@@ -1,0 +1,113 @@
+#!/bin/sh
+# /etc/k93/volkeys -- the iPad's hardware buttons, for X and the console alike.
+# Reads /dev/input/k93-buttons (gpio-keys, linked by pre-x) through evtest.
+# Started by xsession; under Sxmo (/etc/k93/session) with POWER_ONLY=1, since
+# Sxmo handles the volume keys itself.
+#   Volume Up/Down  3 dB on whichever output is live: "Headphone Playback
+#                   Volume" with the headphone jack in, else "Speaker ..."
+#   Hold (power)    held 2 s: poweroff (busybox signals PID 1, p105-stage2,
+#                   which traps USR2 and shuts down in order).  A short press
+#                   does nothing.
+#   Home            under Sxmo (POWER_ONLY): runs /usr/local/bin/k93_home.sh
+#                   as k93 in the session (closes the menu or the app in
+#                   front).  Done here, not as a sway binding: with mpv in
+#                   front sway did not run its XF86HomePage binding for the
+#                   real button (no binding event, even with --inhibited),
+#                   while evtest saw every press (2026-11-30).  The button
+#                   bounces (press-release-press in ~90 ms): presses within
+#                   0.4 s of the last one are ignored.
+#                   Under X it is X's (XF86HomePage): openbox shows the
+#                   desktop (/root/.config/openbox/rc.xml).
+#   Side switch     under Sxmo: rotation lock, as on iOS -- on (value 1):
+#                   autorotate stopped, the screen stays as it is; off:
+#                   autorotate (Sxmo's job).  ROTLOCK_INVERT=1 swaps them.
+#                   It used to set the on-screen keyboard (k93_kbswitch.sh,
+#                   retired 2026-12-01: the home screen has its own keyboard).
+STEP=${STEP:-3dB}
+HOLD_S=${HOLD_S:-2}
+DEV=/dev/input/k93-buttons
+[ -e "$DEV" ] || DEV=$(awk '/N: Name="gpio-keys"/ { f = 1 } f && /^H:/ { if (match($0, /event[0-9]+/)) print "/dev/input/" substr($0, RSTART, RLENGTH); exit }' /proc/bus/input/devices)
+[ -n "$DEV" ] || { echo "volkeys: no gpio-keys device"; exit 1; }
+
+control() {
+	if amixer -c 0 cget iface=CARD,name='Headphone Jack' 2>/dev/null | grep -q 'values=on'; then
+		echo Headphone
+	else
+		echo Speaker
+	fi
+}
+
+# Run a command as k93 in the Sxmo session.  Detached (a subshell that
+# backgrounds it and exits), so the command is reparented to init: a plain
+# `su ... &` was never waited for and left a zombie per Home press.
+#
+# The session's whole environment, taken from sway (2026-12-01): with only a
+# handful of variables, Sxmo's scripts ran but did nothing -- sxmo_rotate.sh
+# decides by $SXMO_WM, so autorotate started from here never turned the
+# screen.  Written as a file of exports (quoted: values have spaces) and
+# sourced by the command's shell.
+in_session() {
+	uid=$(id -u k93 2>/dev/null) || return
+	sock=$(ls /run/user/"$uid"/sway-ipc.*.sock 2>/dev/null | head -n 1)
+	s=$(pidof sway) || return
+	[ -n "$sock" ] || return
+	envf=/run/user/$uid/k93-session.env
+	tr '\0' '\n' < /proc/"$s"/environ | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' |
+		sed "s/'/'\\\\''/g; s/^\([^=]*\)=\(.*\)\$/export \1='\2'/" > "$envf.new" &&
+		echo "export SWAYSOCK='$sock'" >> "$envf.new" &&
+		chown k93 "$envf.new" && chmod 600 "$envf.new" && mv "$envf.new" "$envf"
+	( su k93 -s /bin/sh -c ". $envf; exec $1" </dev/null >/dev/null 2>&1 & )
+}
+
+home() { in_session /usr/local/bin/k93_home.sh; }
+
+# The side switch: rotation lock.  $1 = SW_MUTE_DEVICE's value.
+rotlock() {
+	v=$1
+	[ -n "$ROTLOCK_INVERT" ] && v=$((1 - v))
+	if [ "$v" = 1 ]; then
+		echo "volkeys: rotation locked"
+		in_session "sxmo_jobs.sh stop autorotate"
+	else
+		echo "volkeys: autorotate"
+		in_session "sxmo_jobs.sh start autorotate sxmo_autorotate.sh"
+	fi
+}
+
+# the switch's position at start, once the session is up (this starts with
+# it, before sway has a socket): evtest --query exits 10 when it is on
+if [ -n "$POWER_ONLY" ]; then
+	( n=0
+	  while [ $n -lt 60 ] && ! ls /run/user/"$(id -u k93)"/sway-ipc.*.sock >/dev/null 2>&1; do sleep 2; n=$((n + 1)); done
+	  sleep 10 # Sxmo's start hook, then the switch wins
+	  evtest --query "$DEV" EV_SW SW_MUTE_DEVICE; [ $? = 10 ] && rotlock 1 || rotlock 0 ) &
+fi
+
+timer=""
+last_home=-100
+evtest "$DEV" 2>/dev/null | while read -r line; do
+	case "$line" in
+	*"(KEY_VOLUMEUP), value 1"*|*"(KEY_VOLUMEUP), value 2"*)
+		[ -n "$POWER_ONLY" ] && continue
+		amixer -q -c 0 sset "$(control)" "$STEP+" ;;
+	*"(KEY_VOLUMEDOWN), value 1"*|*"(KEY_VOLUMEDOWN), value 2"*)
+		[ -n "$POWER_ONLY" ] && continue
+		amixer -q -c 0 sset "$(control)" "$STEP-" ;;
+	*"(KEY_POWER), value 1"*)
+		( sleep "$HOLD_S" && echo "volkeys: power held $HOLD_S s, powering off" && poweroff ) &
+		timer=$! ;;
+	*"(KEY_HOMEPAGE), value 1"*)
+		[ -n "$POWER_ONLY" ] || continue
+		now=$(awk '{ print int($1 * 100) }' /proc/uptime)
+		[ $((now - last_home)) -lt 40 ] && continue
+		last_home=$now
+		home ;;
+	*"(SW_MUTE_DEVICE), value 1"*)
+		[ -n "$POWER_ONLY" ] && rotlock 1 ;;
+	*"(SW_MUTE_DEVICE), value 0"*)
+		[ -n "$POWER_ONLY" ] && rotlock 0 ;;
+	*"(KEY_POWER), value 0"*)
+		[ -n "$timer" ] && kill "$timer" 2>/dev/null
+		timer="" ;;
+	esac
+done

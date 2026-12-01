@@ -1,0 +1,411 @@
+k93: brcmfmac for the iPad 2's BCM4329 (rev 4) and Apple's 4.221.139 firmware
+
+Against Linux 6.12 drivers/net/wireless/broadcom/brcm80211/brcmfmac.
+Every change here was found on the hardware (K93-PORT-NOTES.md,
+2026-11-28/29).  Knobs are module parameters, prefixed k93_.
+
+SDIO transport (bcmsdh.c, sdio.c, chip.c)
+  * F1 read lag: an F1 CMD53 read can return the data of the PREVIOUS read.
+    Every F1 read is issued twice per CMD53 chunk (<= 64 B) and the second
+    result is used (k93_dbl_read).  Not a root-cause fix: the mode is set off
+    by an SDHCI data reset; F2 (frames, a FIFO) cannot be read twice.
+  * Byte mode only: card->cccr.multi_block cleared (k93_byte_mode).
+  * chipcommon capabilities_ext (0xac) is not read on the 4329: it gets a
+    data CRC error every boot, and the SDHCI reset that follows turns the
+    read lag on (k93_skip_capext).
+  * No clock workarounds.  Forcing ALP, skipping CLK_AVAIL and skipping the
+    PMU RES_RELOAD write were all tried and removed: brcmfmac's stock clock
+    handling is fine once reads are correct (cold boot, 2026-11-29).  The
+    RES_RELOAD write only ever broke the backplane because its
+    read-modify-write read a stale word.
+  * On "enable F2" failure the firmware console ring is dumped
+    (k93w fwcon|), which is how "Failed to init wireless side, err: 21"
+    (no MAC address) was found.
+
+Firmware compatibility (common.c, cfg80211.c, fwil.c, fweh.c)
+  The Apple build is "minioctl": many commands return BCME_UNSUPPORTED.
+  * Non-fatal: SET_SCAN_CHANNEL_TIME, SET_SCAN_UNASSOC_TIME, per_chan_info,
+    SET_FAKEFRAG (frameburst).
+  * Named iovars wpa_auth / wsec / auth fall back to the numbered ioctls
+    WLC_{GET,SET}_WPA_AUTH 164/165, WSEC 133/134, AUTH 21/22.
+  * Scan results in BSS info version 108 are accepted (109 minus SNR).
+  * SET_SSID, PSK_SUP and ROAM events arrive with bsscfgidx 255; mapped to 0.
+  * The first SET_SSID after a join is status ABORT (the scan it cancels);
+    it is not taken as the connect result.
+  * sup_wpa is set to 0 when the host supplicant does the 4-way handshake
+    (load with feature_disable=0x2000, as /etc/modprobe.d/brcmfmac.conf does).
+  * PMKs for the firmware supplicant are sent as 64 hex chars with
+    WSEC_PASSPHRASE, as DHD does (32 raw bytes are taken as a passphrase).
+    The firmware-supplicant path is not the one in use.
+
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c	2026-11-28 21:14:02.163741884 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c	2026-11-29 05:55:29.862063135 +0000
+@@ -196,6 +196,11 @@
+ 	}
+ }
+ 
++static bool k93_dbl_read = true;
++module_param(k93_dbl_read, bool, 0644);
++static bool k93_byte_mode = true;
++module_param(k93_byte_mode, bool, 0644);
++
+ void brcmf_sdiod_change_state(struct brcmf_sdio_dev *sdiodev,
+ 			      enum brcmf_sdiod_state state)
+ {
+@@ -241,6 +246,7 @@
+ 	return err;
+ }
+ 
++
+ u32 brcmf_sdiod_readl(struct brcmf_sdio_dev *sdiodev, u32 addr, int *ret)
+ {
+ 	u32 data = 0;
+@@ -254,6 +260,8 @@
+ 	addr |= SBSDIO_SB_ACCESS_2_4B_FLAG;
+ 
+ 	data = sdio_readl(sdiodev->func1, addr, &retval);
++	if (k93_dbl_read && !retval)	/* reads lag by one: re-read the same address */
++		data = sdio_readl(sdiodev->func1, addr, &retval);
+ 
+ out:
+ 	if (ret)
+@@ -281,6 +289,25 @@
+ 		*ret = retval;
+ }
+ 
++/* k93w: on this BCM4329 an F1 CMD53 read returns the data of the previous
++ * read (the lag survives an SDHCI DAT reset, so it is chip-side).  Read in
++ * chunks that are each a single CMD53 (<= 64 B) and issue each one twice:
++ * the second is a read straight after a read of the same address.
++ */
++static int k93_f1_read(struct sdio_func *func, u8 *buf, u32 addr, unsigned int len)
++{
++	unsigned int off, n;
++	int err = 0;
++
++	for (off = 0; off < len && !err; off += n) {
++		n = min(len - off, 64u);
++		err = sdio_memcpy_fromio(func, buf + off, addr + off, n);
++		if (!err)
++			err = sdio_memcpy_fromio(func, buf + off, addr + off, n);
++	}
++	return err;
++}
++
+ static int brcmf_sdiod_skbuff_read(struct brcmf_sdio_dev *sdiodev,
+ 				   struct sdio_func *func, u32 addr,
+ 				   struct sk_buff *skb)
+@@ -294,8 +321,11 @@
+ 
+ 	switch (func->num) {
+ 	case 1:
+-		err = sdio_memcpy_fromio(func, ((u8 *)(skb->data)), addr,
+-					 req_sz);
++		if (k93_dbl_read)
++			err = k93_f1_read(func, (u8 *)skb->data, addr, req_sz);
++		else
++			err = sdio_memcpy_fromio(func, ((u8 *)(skb->data)), addr,
++						 req_sz);
+ 		break;
+ 	case 2:
+ 		err = sdio_readsb(func, ((u8 *)(skb->data)), addr, req_sz);
+@@ -1052,6 +1082,11 @@
+ 
+ 	/* Set MMC_QUIRK_LENIENT_FN0 for this card */
+ 	func->card->quirks |= MMC_QUIRK_LENIENT_FN0;
++	if (k93_byte_mode && func->card->cccr.multi_block) {
++		func->card->cccr.multi_block = 0;
++		pr_info("k93w SDIO block mode off: every CMD53 in byte mode (k93_byte_mode=1, F1 max_blksize %u cur %u)\n",
++			func->max_blksize, func->cur_blksize);
++	}
+ 
+ 	/* Consume func num 1 but dont do anything with it. */
+ 	if (func->num == 1)
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c	2026-11-28 19:46:10.482652927 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c	2026-11-29 05:56:00.147798281 +0000
+@@ -4201,6 +4201,69 @@
+ #define BRCMF_SDIO_FW_NVRAM	1
+ #define BRCMF_SDIO_FW_CLM	2
+ 
++
++/* k93w: dump the firmware's console ring (rte_console.log in dongle RAM). */
++static void k93w_fwcon(struct brcmf_sdio *bus, const char *why)
++{
++	struct sdpcm_shared sh;
++	struct rte_log_le log;
++	u32 buf, size, idx, i, start;
++	char *c, line[160];
++	int len = 0, err;
++
++	err = brcmf_sdio_readshared(bus, &sh);
++	if (err) {
++		pr_info("k93w fwcon (%s): readshared failed %d\n", why, err);
++		return;
++	}
++	pr_info("k93w fwcon (%s): shared flags %08x trap %08x assert line %u console %08x\n",
++		why, sh.flags, sh.trap_addr, sh.assert_line, sh.console_addr);
++	if (!sh.console_addr)
++		return;
++	err = brcmf_sdiod_ramrw(bus->sdiodev, false,
++				sh.console_addr + offsetof(struct rte_console, log_le),
++				(u8 *)&log, sizeof(log));
++	if (err)
++		return;
++	buf = le32_to_cpu(log.buf);
++	size = le32_to_cpu(log.buf_size);
++	idx = le32_to_cpu(log.idx);
++	pr_info("k93w fwcon: log buf %08x size %u idx %u\n", buf, size, idx);
++	if (!buf || !size || size > 16384 || idx >= size)
++		return;
++	c = kzalloc(size, GFP_KERNEL);
++	if (!c)
++		return;
++	err = brcmf_sdiod_ramrw(bus->sdiodev, false, buf, (u8 *)c, size);
++	if (err)
++		goto out;
++	/* oldest first: from idx around to idx-1; skip leading NULs */
++	start = idx;
++	for (i = 0; i < size; i++) {
++		char ch = c[(start + i) % size];
++
++		if (ch == 0)
++			continue;
++		if (ch == '\r')
++			continue;
++		if (ch == '\n' || len == sizeof(line) - 1) {
++			line[len] = 0;
++			if (len)
++				pr_info("k93w fwcon| %s\n", line);
++			len = 0;
++			if (ch == '\n')
++				continue;
++		}
++		line[len++] = (ch >= 0x20 && ch < 0x7f) ? ch : '.';
++	}
++	if (len) {
++		line[len] = 0;
++		pr_info("k93w fwcon| %s\n", line);
++	}
++out:
++	kfree(c);
++}
++
+ static void brcmf_sdio_firmware_callback(struct device *dev, int err,
+ 					 struct brcmf_fw_request *fwreq)
+ {
+@@ -4264,6 +4327,9 @@
+ 	err = sdio_enable_func(sdiod->func2);
+ 
+ 	brcmf_dbg(INFO, "enable F2: err=%d\n", err);
++	pr_info("k93w enable F2: err=%d\n", err);
++	if (err)
++		k93w_fwcon(bus, "F2 enable failed");
+ 
+ 	/* If F2 successfully enabled, set core and enable interrupts */
+ 	if (!err) {
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c	2026-11-29 01:35:16.664206300 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c	2026-11-29 04:02:30.863576375 +0000
+@@ -17,6 +17,9 @@
+ #include "debug.h"
+ #include "chip.h"
+ 
++static bool k93_skip_capext = true;
++module_param(k93_skip_capext, bool, 0644);
++
+ /* SOC Interconnect types (aka chip types) */
+ #define SOCI_SB		0
+ #define SOCI_AI		1
+@@ -1096,6 +1099,12 @@
+ 	/* get chipcommon capabilites */
+ 	pub->cc_caps = chip->ops->read32(chip->ctx,
+ 					 CORE_CC_REG(base, capabilities));
++	if (k93_skip_capext && pub->chip == BRCM_CC_4329_CHIP_ID) {
++		/* k93w: this read gets a data CRC error every boot; the SDHCI
++		 * error-path reset that follows is a suspect for the read lag. */
++		pub->cc_caps_ext = 0;
++		pr_info("k93w skipping chipcommon capabilities_ext read (k93_skip_capext=1)\n");
++	} else
+ 	pub->cc_caps_ext = chip->ops->read32(chip->ctx,
+ 					     CORE_CC_REG(base,
+ 							 capabilities_ext));
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c	2026-11-29 00:53:43.826125387 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c	2026-11-29 04:02:30.863722622 +0000
+@@ -439,7 +439,7 @@
+ 	if (err) {
+ 		bphy_err(drvr, "BRCMF_C_SET_SCAN_CHANNEL_TIME error (%d)\n",
+ 			 err);
+-		goto done;
++		err = 0;	/* k93w: old (4.221) 4329 firmware rejects it; not fatal */
+ 	}
+ 
+ 	/* Setup default scan unassoc time */
+@@ -448,7 +448,7 @@
+ 	if (err) {
+ 		bphy_err(drvr, "BRCMF_C_SET_SCAN_UNASSOC_TIME error (%d)\n",
+ 			 err);
+-		goto done;
++		err = 0;	/* k93w: old (4.221) 4329 firmware rejects it; not fatal */
+ 	}
+ 
+ 	/* Enable tx beamforming, errors can be ignored (not supported) */
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c	2026-11-29 00:56:09.907927726 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c	2026-11-29 04:02:30.863336470 +0000
+@@ -1719,6 +1719,14 @@
+ 
+ static int brcmf_set_pmk(struct brcmf_if *ifp, const u8 *pmk_data, u16 pmk_len)
+ {
++	/* k93w: 4.221 firmware takes the PMK as 64 ASCII hex chars (as DHD
++	 * does), not 32 raw bytes. */
++	if (pmk_data && pmk_len == 32) {
++		u8 hex[64];
++
++		bin2hex(hex, pmk_data, 32);
++		return brcmf_set_wsec(ifp, hex, sizeof(hex), BRCMF_WSEC_PASSPHRASE);
++	}
+ 	return brcmf_set_wsec(ifp, pmk_data, pmk_len, 0);
+ }
+ 
+@@ -2485,6 +2493,10 @@
+ 			bphy_err(drvr, "failed to enable fw supplicant\n");
+ 			goto done;
+ 		}
++	} else {
++		/* k93w: Apple 4.221 firmware may default to its own supplicant;
++		 * hand EAPOL to the host when not offloading. */
++		(void)brcmf_fil_iovar_int_set(ifp, "sup_wpa", 0);
+ 	}
+ 
+ 	if (profile->use_fwsup == BRCMF_PROFILE_FWSUP_PSK)
+@@ -3408,7 +3420,8 @@
+ 
+ 	bss_list = (struct brcmf_scan_results *)cfg->escan_info.escan_buf;
+ 	if (bss_list->count != 0 &&
+-	    bss_list->version != BRCMF_BSS_INFO_VERSION) {
++	    bss_list->version != BRCMF_BSS_INFO_VERSION &&
++	    bss_list->version != 108) {	/* k93w: 4.221 firmware; v108 = v109 minus SNR, IEs via ie_offset */
+ 		bphy_err(drvr, "Version %d != WL_BSS_INFO_VERSION\n",
+ 			 bss_list->version);
+ 		return -EOPNOTSUPP;
+@@ -6103,6 +6116,11 @@
+ 		return true;
+ 	}
+ 
++	/* k93w: 4.221 firmware first sends SET_SSID/ABORT (the scan it cancels),
++	 * then SET_SSID/SUCCESS for the join; the abort is not the result. */
++	if (event == BRCMF_E_SET_SSID && status == BRCMF_E_STATUS_ABORT)
++		return false;
++
+ 	if (event == BRCMF_E_SET_SSID && status != BRCMF_E_STATUS_SUCCESS) {
+ 		brcmf_dbg(CONN, "Processing connecting & no network found\n");
+ 		return true;
+@@ -7064,6 +7082,8 @@
+ 					channel->flags |=
+ 						IEEE80211_CHAN_NO_IR;
+ 			}
++			else	/* k93w: minioctl firmware has no per_chan_info; optional */
++				err = 0;
+ 		}
+ 	}
+ 
+@@ -7759,7 +7779,7 @@
+ 	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_FAKEFRAG, 1);
+ 	if (err) {
+ 		bphy_err(drvr, "failed to set frameburst mode\n");
+-		goto default_conf_out;
++		err = 0;	/* k93w: minioctl firmware has no FAKEFRAG; optional */
+ 	}
+ 
+ 	cfg->dongle_up = true;
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c	2026-11-29 01:56:49.272526811 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c	2026-11-29 04:02:30.863936477 +0000
+@@ -184,6 +184,42 @@
+ }
+ 
+ 
++
++/* k93w: Apple's 4.221 "minioctl" BCM4329 firmware lacks some named iovars
++ * that have classic numbered ioctls.  Map name -> WLC_{GET,SET}_* for the
++ * 4-byte ones brcmfmac's connect path needs. */
++static u32 k93_legacy_cmd(const char *name, bool set)
++{
++	static const struct { const char *name; u32 get, set; } m[] = {
++		{ "wpa_auth", 164, 165 },	/* WLC_{GET,SET}_WPA_AUTH */
++		{ "wsec",     133, 134 },	/* WLC_{GET,SET}_WSEC */
++		{ "auth",      21,  22 },	/* WLC_{GET,SET}_AUTH */
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(m); i++)
++		if (!strcmp(name, m[i].name))
++			return set ? m[i].set : m[i].get;
++	return 0;
++}
++
++static s32 k93_legacy_retry(struct brcmf_if *ifp, const char *name, void *data,
++			    u32 len, bool set, s32 err)
++{
++	u32 cmd;
++
++	if (err != -EBADE || len != 4 || ifp->bsscfgidx != 0)
++		return err;
++	cmd = k93_legacy_cmd(name, set);
++	if (!cmd)
++		return err;
++	err = set ? brcmf_fil_cmd_data_set(ifp, cmd, data, len) :
++		    brcmf_fil_cmd_data_get(ifp, cmd, data, len);
++	pr_info("k93w %s \"%s\" unsupported as iovar; legacy ioctl %u -> %d\n",
++		set ? "set" : "get", name, cmd, err);
++	return err;
++}
++
+ s32
+ brcmf_fil_iovar_data_set(struct brcmf_if *ifp, const char *name, const void *data,
+ 			 u32 len)
+@@ -209,7 +245,7 @@
+ 	}
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, (void *)data, len, true, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_iovar_data_set);
+ 
+@@ -241,7 +277,7 @@
+ 			   min_t(uint, len, MAX_HEX_DUMP_LEN), "data\n");
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, data, len, false, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_iovar_data_get);
+ 
+@@ -316,7 +352,7 @@
+ 	}
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, data, len, true, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_bsscfg_data_set);
+ 
+@@ -347,7 +383,7 @@
+ 			   min_t(uint, len, MAX_HEX_DUMP_LEN), "data\n");
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, data, len, false, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_bsscfg_data_get);
+ 
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c	2026-11-29 01:59:05.333795936 +0000
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c	2026-11-29 04:02:30.863828991 +0000
+@@ -271,6 +271,9 @@
+ 			  brcmf_fweh_event_name(code), code, event->code,
+ 			  event->emsg.ifidx, event->emsg.bsscfgidx,
+ 			  event->emsg.addr);
++		/* k93w: 4.221 4329 firmware sends SET_SSID/PSK_SUP/ROAM with bsscfg 255 */
++		if (event->emsg.bsscfgidx == 0xff && event->emsg.ifidx == 0)
++			event->emsg.bsscfgidx = 0;
+ 		if (event->emsg.bsscfgidx >= BRCMF_MAX_IFS) {
+ 			bphy_err(drvr, "invalid bsscfg index: %u\n",
+ 				 event->emsg.bsscfgidx);

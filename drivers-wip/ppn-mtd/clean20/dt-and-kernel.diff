@@ -1,0 +1,55 @@
+--- rt19.dts	2026-12-01 00:11:37.113137508 +0000
++++ rt20.dts	2026-12-01 00:11:37.114809998 +0000
+@@ -13,7 +13,7 @@
+ 	};
+ 
+ 	chosen {
+-		bootargs = "earlycon=s3c6400,0x32500000 keep_bootcon lpj=5000000 root=/dev/ram0 rw rootwait panic=10 loglevel=8 ignore_loglevel g_cdc.host_addr=02:10:5a:05:00:01 g_cdc.dev_addr=02:10:5a:05:00:02 apple_pmu_charger.armed=1 log_buf_len=2M";
++		bootargs = "earlycon=s3c6400,0x32500000 keep_bootcon lpj=5000000 root=/dev/ram0 rw rootwait panic=10 loglevel=8 ignore_loglevel g_cdc.host_addr=02:10:5a:05:00:01 g_cdc.dev_addr=02:10:5a:05:00:02 apple_pmu_charger.armed=1 log_buf_len=2M ubi.mtd=k93-nand";
+ 		linux,initrd-start = <0x88000000>;
+ 		linux,initrd-end = <0x88000000>;
+ 	};
+@@ -384,7 +384,7 @@
+ 			compatible = "apple,s5l8940x-fmi";
+ 			reg = <0x1200000 0x1000 0x1240000 0x1000 0x1280000 0x1000 0x1300000 0x1000 0x1340000 0x1000 0x1380000 0x1000>;
+ 			interrupts = <0x21 0x22>;
+-			status = "okay";
++			status = "disabled";
+ 		};
+ 
+ 		usb@6600000 {
+--- drivers/mtd/devices/Kconfig.before-k93ppn	2026-11-02 18:49:45.000000000 +0000
++++ drivers/mtd/devices/Kconfig	2026-12-01 00:10:58.718006137 +0000
+@@ -231,4 +231,15 @@
+ 	default 4
+ endif
+ 
++config MTD_K93_PPN
++	bool "iPad 2 (k93) PPN NAND, read/write, as one MTD for UBI"
++	depends on MTD && ARM
++	help
++	  The iPad 2 (k93, S5L8940X)'s two PPN NAND packages as one MTD
++	  device, "k93-nand": iOS's old FTL area (blocks 16-2047 of every
++	  CAU on both buses), erase, program and read by PIO.  Blocks 0-15
++	  (boot, Effaceable, NVRAM, firmware) are never mapped.  Probe
++	  refuses anything but the k93's PPN v1.0.6.  From cascadia-k93
++	  (drivers-wip/ppn-mtd).
++
+ endmenu
+--- drivers/mtd/devices/Makefile.before-k93ppn	2026-11-02 18:49:45.000000000 +0000
++++ drivers/mtd/devices/Makefile	2026-12-01 00:10:58.720222133 +0000
+@@ -22,3 +22,4 @@
+ 
+ 
+ CFLAGS_docg3.o			+= -I$(src)
++obj-$(CONFIG_MTD_K93_PPN)	+= k93-ppn-mtd.o
+--- /home/user/k93/config.before-clean20	2026-11-29 19:26:00.703695667 +0000
++++ .config	2026-12-01 00:11:01.346191563 +0000
+@@ -1778,6 +1778,7 @@
+ # CONFIG_MTD_DOCG3 is not set
+ # CONFIG_MTD_ST_SPI_FSM is not set
+ CONFIG_MTD_APPLE_H2FMI=y
++CONFIG_MTD_K93_PPN=y
+ # end of Self-contained MTD device drivers
+ 
+ #

@@ -1,0 +1,156 @@
+#!/bin/sh
+# /usr/local/sbin/k93-wifi -- the k93's Wi-Fi, for the Networks menu
+# (/usr/local/bin/sxmo_networks.sh, run as root through doas). 2026-11-30.
+#
+# The boot network is set up in the initramfs (bundle): wpa_supplicant on
+# wlan0 with /run/wifi/wpa_supplicant.conf (ctrl /run/wifi/ctrl) and udhcpc.
+# This adds and forgets networks on that running wpa_supplicant with wpa_cli.
+# Networks added here are kept in /etc/k93/wifi-networks.conf (root, 0600):
+# one per line, SSID as hex, a TAB, the PSK as wpa_passphrase's 64-hex key
+# (or NONE for an open network) -- never the passphrase as typed. The session
+# (/etc/k93/session) runs "k93-wifi restore" to load them after a boot.
+#
+#   k93-wifi status            SSID<TAB>IP when connected, else the state
+#   k93-wifi scan              scan; lines SSID<TAB>dBm<TAB>secured(1/0)<TAB>saved(1/0)
+#   k93-wifi saved             saved SSIDs, one per line
+#   k93-wifi connect SSID      join SSID; a new secured network reads its
+#                              passphrase from stdin; prints the result
+#   k93-wifi forget SSID       remove SSID (from the file too)
+#   k93-wifi restore           add the file's networks to wpa_supplicant
+CTRL=/run/wifi/ctrl
+IF=wlan0
+STORE=/etc/k93/wifi-networks.conf
+BOOTCONF=/run/wifi/wpa_supplicant.conf
+W() { wpa_cli -p "$CTRL" -i "$IF" "$@"; }
+
+hex() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+# the wpa_cli network id of an SSID (list_networks: id TAB ssid TAB bssid TAB flags)
+netid() { W list_networks | awk -F '\t' -v s="$1" 'NR > 1 && $2 == s { print $1; exit }'; }
+state() { W status | sed -n 's/^wpa_state=//p'; }
+
+status() {
+	st=$(W status)
+	if printf '%s\n' "$st" | grep -q '^wpa_state=COMPLETED'; then
+		ssid=$(printf '%s\n' "$st" | sed -n 's/^ssid=//p')
+		ip=$(ip -4 -o addr show dev "$IF" | awk '{ print $4 }' | cut -d/ -f1 | head -n 1)
+		printf '%s\t%s\n' "$ssid" "${ip:-no address yet}"
+	else
+		printf '%s\n' "$(printf '%s\n' "$st" | sed -n 's/^wpa_state=//p')"
+	fi
+}
+
+scan() {
+	W scan >/dev/null
+	sleep 4
+	saved=$(W list_networks | awk -F '\t' 'NR > 1 { print $2 }')
+	# bssid TAB freq TAB signal TAB flags TAB ssid -> best signal per SSID
+	W scan_results | awk -F '\t' 'NR > 1 && $5 != "" {
+		sec = ($4 ~ /WPA|WEP|RSN|SAE/) ? 1 : 0
+		if (!($5 in best) || $3 > best[$5]) { best[$5] = $3; s[$5] = sec }
+	} END { for (n in best) printf "%s\t%s\t%s\n", n, best[n], s[n] }' |
+	sort -t "$(printf '\t')" -k2,2nr |
+	while IFS="$(printf '\t')" read -r ssid dbm sec; do
+		if printf '%s\n' "$saved" | grep -qxF -- "$ssid"; then k=1; else k=0; fi
+		printf '%s\t%s\t%s\t%s\n' "$ssid" "$dbm" "$sec" "$k"
+	done
+}
+
+# add a network to wpa_supplicant: add SSID PSKHEX|NONE -> prints the id
+add() {
+	id=$(W add_network | tail -n 1)
+	W set_network "$id" ssid "$(hex "$1")" >/dev/null
+	W set_network "$id" scan_ssid 1 >/dev/null
+	if [ "$2" = NONE ]; then
+		W set_network "$id" key_mgmt NONE >/dev/null
+	else
+		W set_network "$id" psk "$2" >/dev/null
+	fi
+	W enable_network "$id" >/dev/null
+	echo "$id"
+}
+
+# wait up to $2 s for COMPLETED on SSID $1, then renew the address
+wait_joined() {
+	n=0
+	while [ $n -lt "$2" ]; do
+		if [ "$(state)" = COMPLETED ] && W status | grep -qxF "ssid=$1"; then
+			[ -f /run/wifi/udhcpc.pid ] && kill -USR1 "$(cat /run/wifi/udhcpc.pid)" 2>/dev/null
+			return 0
+		fi
+		sleep 1; n=$((n + 1))
+	done
+	return 1
+}
+
+connect() {
+	ssid=$1
+	id=$(netid "$ssid")
+	new=0
+	if [ -z "$id" ]; then
+		new=1
+		IFS= read -r pass || pass=
+		if [ -z "$pass" ]; then
+			key=NONE
+		else
+			key=$(wpa_passphrase "$ssid" "$pass" | sed -n 's/^[[:space:]]*psk=//p')
+			[ -n "$key" ] || { echo "the password must be 8 to 63 characters"; exit 1; }
+		fi
+		pass=
+		id=$(add "$ssid" "$key")
+	fi
+	W select_network "$id" >/dev/null
+	if wait_joined "$ssid" 25; then
+		W enable_network all >/dev/null   # select_network disabled the rest
+		if [ $new = 1 ]; then
+			umask 077
+			grep -v "^$(hex "$ssid")	" "$STORE" 2>/dev/null > "$STORE.new"
+			printf '%s\t%s\n' "$(hex "$ssid")" "$key" >> "$STORE.new"
+			mv "$STORE.new" "$STORE"
+		fi
+		sleep 3
+		echo "connected to $ssid ($(status | cut -f 2))"
+	else
+		[ $new = 1 ] && W remove_network "$id" >/dev/null
+		W enable_network all >/dev/null
+		W reassociate >/dev/null
+		echo "could not join $ssid (wrong password, or out of range)"
+		exit 1
+	fi
+}
+
+forget() {
+	ssid=$1
+	id=$(netid "$ssid")
+	[ -n "$id" ] && W remove_network "$id" >/dev/null
+	if [ -f "$STORE" ]; then
+		umask 077
+		grep -v "^$(hex "$ssid")	" "$STORE" > "$STORE.new"
+		mv "$STORE.new" "$STORE"
+	fi
+	if grep -q "^[[:space:]]*ssid=$(hex "$ssid")$" "$BOOTCONF" 2>/dev/null; then
+		echo "forgot $ssid until the next boot (it is the boot bundle's network)"
+	else
+		echo "forgot $ssid"
+	fi
+	W reassociate >/dev/null
+}
+
+restore() {
+	[ -f "$STORE" ] || exit 0
+	while IFS="$(printf '\t')" read -r sx key; do
+		[ -n "$sx" ] || continue
+		# hex -> bytes (the format holds only \xHH escapes)
+		ssid=$(printf "$(printf '%s' "$sx" | sed 's/../\\x&/g')")
+		[ -n "$(netid "$ssid")" ] || add "$ssid" "$key" >/dev/null
+	done < "$STORE"
+}
+
+case "$1" in
+	status) status ;;
+	scan) scan ;;
+	saved) W list_networks | awk -F '\t' 'NR > 1 { print $2 }' ;;
+	connect) [ -n "$2" ] && connect "$2" ;;
+	forget) [ -n "$2" ] && forget "$2" ;;
+	restore) restore ;;
+	*) sed -n '2,21p' "$0"; exit 2 ;;
+esac

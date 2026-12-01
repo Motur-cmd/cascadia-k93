@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+# k93-jellyfin-quickconnect SERVER_URL -- log jellyfin-mpv-shim in with
+# Jellyfin's Quick Connect: no password typed on the iPad.  2026-11-30.
+#
+# jellyfin-mpv-shim (2.10, Alpine) only logs in with a password on the
+# console (its GUI needs pystray).  Quick Connect is Jellyfin's own API:
+# this asks the server for a code, you approve it on a device that is
+# already logged in (Jellyfin app: Settings -> Quick Connect, or the web
+# client: user menu -> Quick Connect), and the server hands back an access
+# token for this device.  The token is requested with the shim's own identity
+# (its client name and version, and client_uuid / player_name from its
+# conf.json), then saved in cred.json exactly as the shim saves a login:
+# the API library's server record (address, Name, Id, Version,
+# DateLastAccessed, UserId, AccessToken) plus "uuid" and "username".
+# Run as the user the shim runs as (k93).
+import datetime
+import json
+import os
+import sys
+import time
+import uuid
+
+import requests
+from jellyfin_mpv_shim.constants import CLIENT_VERSION, USER_APP_NAME
+
+if len(sys.argv) != 2:
+    sys.exit("usage: k93-jellyfin-quickconnect https://jellyfin.example")
+server = sys.argv[1].rstrip("/")
+confdir = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+                       "jellyfin-mpv-shim")
+conf = json.load(open(os.path.join(confdir, "conf.json")))
+device_id, device_name = conf["client_uuid"], conf.get("player_name") or "k93"
+auth = (f'MediaBrowser Client="{USER_APP_NAME}", Device="{device_name}", '
+        f'DeviceId="{device_id}", Version="{CLIENT_VERSION}"')
+s = requests.Session()
+s.headers.update({"X-Emby-Authorization": auth, "Accept": "application/json"})
+
+
+def get(path, **kw):
+    r = s.get(server + path, timeout=15, **kw)
+    r.raise_for_status()
+    return r.json()
+
+
+info = get("/System/Info/Public")
+print(f"server: {info['ServerName']} (Jellyfin {info['Version']})", flush=True)
+if not get("/QuickConnect/Enabled"):
+    sys.exit("Quick Connect is turned off on this server "
+             "(Dashboard -> General -> Quick Connect)")
+r = s.post(server + "/QuickConnect/Initiate", timeout=15)
+r.raise_for_status()
+qc = r.json()
+print(f"\nQUICK CONNECT CODE: {qc['Code']}\n"
+      "Enter it on a logged-in device: Jellyfin app -> Settings -> Quick Connect\n"
+      "(web: user menu -> Quick Connect). Waiting up to 5 minutes...", flush=True)
+
+deadline = time.time() + 300
+while time.time() < deadline:
+    state = get("/QuickConnect/Connect", params={"Secret": qc["Secret"]})
+    if state.get("Authenticated"):
+        break
+    time.sleep(3)
+else:
+    sys.exit("timed out: the code was not approved")
+
+r = s.post(server + "/Users/AuthenticateWithQuickConnect", json={"Secret": qc["Secret"]}, timeout=15)
+r.raise_for_status()
+login = r.json()
+record = {
+    "address": server,
+    "Name": info["ServerName"],
+    "Id": info["Id"],
+    "Version": info["Version"],
+    "DateLastAccessed": datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "UserId": login["User"]["Id"],
+    "AccessToken": login["AccessToken"],
+    "uuid": str(uuid.uuid4()),
+    "username": login["User"]["Name"],
+}
+credfile = os.path.join(confdir, "cred.json")
+creds = []
+if os.path.exists(credfile):
+    creds = [c for c in json.load(open(credfile)) if c.get("Id") != info["Id"]]
+creds.append(record)
+fd = os.open(credfile + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as fh:
+    json.dump(creds, fh, indent=4)
+os.replace(credfile + ".new", credfile)
+print(f"logged in as {login['User']['Name']}; saved in {credfile}", flush=True)

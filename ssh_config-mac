@@ -1,0 +1,24 @@
+# ssh into the iPad's own jailbroken iOS, from macOS 10.13's OpenSSH 7.6.
+#
+# Use this instead of ssh_config on this Mac.  Upstream's ssh_config carries
+#
+#     PubkeyAcceptedAlgorithms +ssh-rsa
+#     HostKeyAlgorithms +ssh-rsa
+#
+# which exist to talk OpenSSH 8.8+ into accepting the ssh-rsa host key that
+# the iPad's sshd (OpenSSH_6.7, from Cydia) is the only thing it offers.
+# PubkeyAcceptedAlgorithms arrived in OpenSSH 8.5, so 7.6 does not know it and
+# refuses the whole file:
+#
+#     ssh_config: line 11: Bad configuration option: pubkeyacceptedalgorithms
+#     ssh_config: terminating, 1 bad configuration options
+#
+# 7.6 predates the ssh-rsa deprecation entirely, so it needs neither option --
+# only the known_hosts handling, since the iPad regenerates its host key.
+#
+#   ssh -F ssh_config-mac root@192.168.1.28
+#
+Host *
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR

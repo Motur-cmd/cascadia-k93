@@ -1,0 +1,78 @@
+k93: brcmfmac -- client station info from GET_RSSI/GET_RATE when the firmware has no sta_info
+
+Against the k93 kernel tree (workhorse ~/k93/linux-sdhci), after 0006.
+The BCM4329's firmware (4.221.139, 2014) answers the "sta_info" iovar with
+-EBADE (-52). brcmf_cfg80211_get_station gave up there, so every station
+query for the client's own AP failed: `iw dev wlan0 link` printed "command
+failed: No error information (-52)" and no signal or bitrate, and the log
+got "GET STA INFO failed, -52" each time. Now, as a connected client, it
+falls back to the classic GET_RSSI / GET_RATE / GET_PKTCNTS ioctls (as the
+IBSS path already does). Tested live (module reload): signal -21 dBm, tx
+65 MBit/s, no errors. In bundle clean19.
+
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+@@ -3127,6 +3127,46 @@
+ 	return 0;
+ }
+ 
++/* k93: the BCM4329's firmware (4.221.139, 2014) has no "sta_info" iovar
++ * (it answers -EBADE, -52), so for a client's own AP the station query failed
++ * outright: no signal or bitrate for iw or anything else, and a "GET
++ * STA INFO failed, -52" in the log at every query.  The classic GET_RSSI and
++ * GET_RATE ioctls, which the IBSS path above already uses, do work on it.
++ */
++static s32
++brcmf_cfg80211_get_station_legacy(struct brcmf_if *ifp,
++		struct station_info *sinfo)
++{
++	struct brcmf_scb_val_le scbval;
++	struct brcmf_pktcnt_le pktcnt;
++	u32 rate;
++	s32 err;
++
++	memset(&scbval, 0, sizeof(scbval));
++	err = brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_RSSI, &scbval,
++				     sizeof(scbval));
++	if (err)
++		return err;
++	sinfo->filled |= BIT_ULL(NL80211_STA_INFO_SIGNAL);
++	sinfo->signal = (s32)le32_to_cpu(scbval.val);
++
++	/* the rest is a bonus: report what the firmware gives */
++	if (!brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_RATE, &rate) && rate) {
++		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_BITRATE);
++		sinfo->txrate.legacy = rate * 5;
++	}
++	if (!brcmf_fil_cmd_data_get(ifp, BRCMF_C_GET_GET_PKTCNTS, &pktcnt,
++				    sizeof(pktcnt))) {
++		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_RX_PACKETS) |
++			 BIT_ULL(NL80211_STA_INFO_TX_PACKETS) |
++			 BIT_ULL(NL80211_STA_INFO_TX_FAILED);
++		sinfo->rx_packets = le32_to_cpu(pktcnt.rx_good_pkt);
++		sinfo->tx_packets = le32_to_cpu(pktcnt.tx_good_pkt);
++		sinfo->tx_failed = le32_to_cpu(pktcnt.tx_bad_pkt);
++	}
++	return 0;
++}
++
+ static s32
+ brcmf_cfg80211_get_station(struct wiphy *wiphy, struct net_device *ndev,
+ 			   const u8 *mac, struct station_info *sinfo)
+@@ -3163,6 +3203,16 @@
+ 					       &sta_info_le,
+ 					       sizeof(sta_info_le));
+ 		if (err < 0) {
++			/* k93: no sta_info in this firmware; as a client,
++			 * ask for our AP's signal the classic way.
++			 */
++			if (err == -EBADE && !brcmf_is_apmode(ifp->vif) &&
++			    test_bit(BRCMF_VIF_STATUS_CONNECTED,
++				     &ifp->vif->sme_state)) {
++				err = brcmf_cfg80211_get_station_legacy(ifp, sinfo);
++				if (!err)
++					goto done;
++			}
+ 			bphy_err(drvr, "GET STA INFO failed, %d\n", err);
+ 			goto done;
+ 		}

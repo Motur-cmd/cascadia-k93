@@ -1,0 +1,4 @@
+# k93 (iPad 2 Wi-Fi): the lis331dlh accelerometer's axes run opposite to the
+# panel's in x and y, so Sxmo's autorotate turned the screen upside down from
+# the way the iPad was held (2026-11-30). iio-sensor-proxy reads this.
+SUBSYSTEM=="iio", ATTR{name}=="lis331dlh", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"

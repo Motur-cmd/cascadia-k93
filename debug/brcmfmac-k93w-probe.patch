@@ -1,0 +1,816 @@
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c	2026-11-28 19:46:10.482652927 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.c	2026-11-29 01:38:49.759332758 +0000
+@@ -16,6 +16,7 @@
+ #include <linux/mmc/sdio_ids.h>
+ #include <linux/mmc/sdio_func.h>
+ #include <linux/mmc/card.h>
++#include <linux/mmc/host.h>
+ #include <linux/mmc/core.h>
+ #include <linux/semaphore.h>
+ #include <linux/firmware.h>
+@@ -3343,6 +3344,127 @@
+ }
+ #endif	/* DEBUG */
+ 
++
++/* k93 debug: chip state and staged RAM writes before the real download */
++static bool k93_seq;
++module_param(k93_seq, bool, 0644);
++static unsigned int k93_max_bytes;
++module_param(k93_max_bytes, uint, 0644);
++
++static void k93w_state(struct brcmf_sdio *bus, const char *tag)
++{
++	struct brcmf_sdio_dev *sd = bus->sdiodev;
++	struct brcmf_core *cc = brcmf_chip_get_chipcommon(bus->ci);
++	struct brcmf_core *ram = brcmf_chip_get_core(bus->ci, BCMA_CORE_INTERNAL_MEM);
++	struct brcmf_core *arm = brcmf_chip_get_core(bus->ci, BCMA_CORE_ARM_CM3);
++	struct brcmf_core *sdc = brcmf_chip_get_core(bus->ci, BCMA_CORE_SDIO_DEV);
++	int e1 = 0, e2 = 0, e3 = 0, e4 = 0, e5 = 0, e6 = 0;
++	u8 csr = brcmf_sdiod_readb(sd, SBSDIO_FUNC1_CHIPCLKCSR, &e1);
++	u32 ccst = brcmf_sdiod_readl(sd, cc->base + 0x1e0, &e2);
++	u32 pmuc = brcmf_sdiod_readl(sd, cc->base + 0x600, &e3);
++	u32 pmus = brcmf_sdiod_readl(sd, cc->base + 0x608, &e4);
++	u32 res = brcmf_sdiod_readl(sd, cc->base + 0x60c, &e5);
++	u32 minr = brcmf_sdiod_readl(sd, cc->base + 0x618, &e6);
++	int e7 = 0, e8 = 0, e9 = 0, e10 = 0;
++	u32 maxr = brcmf_sdiod_readl(sd, cc->base + 0x61c, &e7);
++	u32 pend = brcmf_sdiod_readl(sd, cc->base + 0x610, &e8);
++	u32 tm1 = brcmf_sdiod_readl(sd, cc->base + 0x614, &e9), tm2;
++
++	msleep(50);
++	tm2 = brcmf_sdiod_readl(sd, cc->base + 0x614, &e10);
++	pr_info("k93w %s: maxres %08x(%d) pending %08x(%d) pmutimer %08x(%d) -> %08x(%d) after 50 ms (%s)\n",
++		tag, maxr, e7, pend, e8, tm1, e9, tm2, e10,
++		e9 || e10 ? "read error" : tm1 == tm2 ? "ILP/32k NOT RUNNING" : "ILP running");
++
++	pr_info("k93w %s: csr %02x(%d) cc.clk_ctl_st %08x(%d) pmuctl %08x(%d) pmust %08x(%d) res %08x(%d) minres %08x(%d)\n",
++		tag, csr, e1, ccst, e2, pmuc, e3, pmus, e4, res, e5, minr, e6);
++	if (ram) {
++		e1 = e2 = e3 = 0;
++		pr_info("k93w %s: socram rev %u base %08x up %d tmlow %08x(%d) tmhigh %08x(%d) imstate %08x(%d)\n",
++			tag, ram->rev, ram->base, brcmf_chip_iscoreup(ram),
++			brcmf_sdiod_readl(sd, ram->base + 0xf98, &e1), e1,
++			brcmf_sdiod_readl(sd, ram->base + 0xf9c, &e2), e2,
++			brcmf_sdiod_readl(sd, ram->base + 0xf90, &e3), e3);
++	}
++	if (arm)
++		pr_info("k93w %s: arm rev %u base %08x up %d\n", tag, arm->rev, arm->base, brcmf_chip_iscoreup(arm));
++	if (sdc) {
++		e1 = e2 = 0;
++		pr_info("k93w %s: sdiodev rev %u base %08x imstate %08x(%d) tmhigh %08x(%d)\n",
++			tag, sdc->rev, sdc->base,
++			brcmf_sdiod_readl(sd, sdc->base + 0xf90, &e1), e1,
++			brcmf_sdiod_readl(sd, sdc->base + 0xf9c, &e2), e2);
++	}
++}
++
++static int k93w_try(struct brcmf_sdio *bus, u32 off, uint len)
++{
++	static u8 wb[256], rb[256];
++	u32 addr = bus->ci->rambase + off;
++	ktime_t t0;
++	int err, i;
++
++	for (i = 0; i < len; i++)
++		wb[i] = (u8)(0xa5 ^ i ^ off);
++	memset(rb, 0, len);
++	t0 = ktime_get();
++	err = brcmf_sdiod_ramrw(bus->sdiodev, true, addr, wb, len);
++	pr_info("k93w write %u @%08x: %d (%lld us)\n", len, addr, err,
++		ktime_us_delta(ktime_get(), t0));
++	if (err)
++		return err;
++	err = brcmf_sdiod_ramrw(bus->sdiodev, false, addr, rb, len);
++	pr_info("k93w read  %u @%08x: %d, %s (%*ph)\n", len, addr, err,
++		memcmp(wb, rb, len) ? "MISMATCH" : "match", min(len, 16u), rb);
++	return err ? err : (memcmp(wb, rb, len) ? -EIO : 0);
++}
++
++static void k93w_probe(struct brcmf_sdio *bus)
++{
++	static const struct { u32 off; uint len; } t[] = {
++		{ 0x0, 4 }, { 0x20000, 4 }, { 0x40, 32 }, { 0x80, 64 }, { 0x100, 128 }, { 0x200, 256 },
++	};
++	int i, err = 0;
++	int e = 0;
++	u8 cccr[8];
++
++	if (k93_max_bytes) {
++		struct mmc_host *h = bus->sdiodev->func1->card->host;
++
++		pr_info("k93w capping host max_blk_size %u -> %u (k93_max_bytes)\n",
++			h->max_blk_size, k93_max_bytes);
++		h->max_blk_size = k93_max_bytes;
++	}
++	pr_info("k93w chip %x rev %u rambase %08x ramsize %x srsize %x blksz f1 %u f2 %u max_req %u\n",
++		bus->ci->chip, bus->ci->chiprev, bus->ci->rambase, bus->ci->ramsize,
++		bus->ci->srsize, bus->sdiodev->func1->cur_blksize,
++		bus->sdiodev->func2->cur_blksize, bus->sdiodev->max_request_size);
++	{
++		int e = 0;
++		u8 before = brcmf_sdiod_readb(bus->sdiodev, SBSDIO_FUNC1_CHIPCLKCSR, &e);
++
++		/* keep the backplane on a forced ALP clock, as during chip attach */
++		brcmf_sdiod_writeb(bus->sdiodev, SBSDIO_FUNC1_CHIPCLKCSR,
++				   SBSDIO_FORCE_HW_CLKREQ_OFF | SBSDIO_FORCE_ALP, &e);
++		udelay(65);
++		pr_info("k93w csr %02x -> forced ALP, now %02x (err %d)\n", before,
++			brcmf_sdiod_readb(bus->sdiodev, SBSDIO_FUNC1_CHIPCLKCSR, &e), e);
++	}
++	k93w_state(bus, "pre");
++	if (k93_seq) {	/* diagnostic only: its X/A/K steps can switch the read lag on */
++		k93w_seq(bus->sdiodev, bus->ci->rambase);
++		k93w_state(bus, "after-seq");
++	}
++	for (i = 0; i < ARRAY_SIZE(t) && !err; i++)
++		err = k93w_try(bus, t[i].off, t[i].len);
++	if (err) {
++		for (i = 0; i < 8; i++)
++			cccr[i] = brcmf_sdiod_func0_rb(bus->sdiodev, i, &e);
++		pr_info("k93w FAILED at step %d; cccr[0..7] %*ph (last err %d)\n", i, 8, cccr, e);
++	}
++	k93w_state(bus, err ? "post-fail" : "post-ok");
++}
++
+ static int brcmf_sdio_download_code_file(struct brcmf_sdio *bus,
+ 					 const struct firmware *fw)
+ {
+@@ -3350,6 +3472,7 @@
+ 
+ 	brcmf_dbg(TRACE, "Enter\n");
+ 
++	k93w_probe(bus);
+ 	err = brcmf_sdiod_ramrw(bus->sdiodev, true, bus->ci->rambase,
+ 				(u8 *)fw->data, fw->size);
+ 	if (err)
+@@ -3389,7 +3512,8 @@
+ 	u32 rstvec;
+ 
+ 	sdio_claim_host(bus->sdiodev->func1);
+-	brcmf_sdio_clkctl(bus, CLK_AVAIL, false);
++	/* k93 debug: stay on the forced ALP clock set at attach (probe re-forces it) */
++	pr_info("k93w skipping CLK_AVAIL request before download\n");
+ 
+ 	rstvec = get_unaligned_le32(fw->data);
+ 	brcmf_dbg(SDIO, "firmware rstvec: %x\n", rstvec);
+@@ -3415,6 +3539,8 @@
+ 		bcmerror = -EIO;
+ 		goto err;
+ 	}
++	pr_info("k93w firmware downloaded and verified; ARM out of reset; forced ALP off from here\n");
++	k93_force_alp = false;
+ 
+ err:
+ 	brcmf_sdio_clkctl(bus, CLK_SDONLY, false);
+@@ -3943,6 +4069,10 @@
+ 	.write32 = brcmf_sdio_buscore_write32,
+ };
+ 
++static void k93w_state(struct brcmf_sdio *bus, const char *tag);
++static bool k93_no_reload = true;
++module_param(k93_no_reload, bool, 0644);
++
+ static bool
+ brcmf_sdio_probe_attach(struct brcmf_sdio *bus)
+ {
+@@ -4052,6 +4182,12 @@
+ 	if (err)
+ 		goto fail;
+ 
++	k93w_state(bus, "after-attach");
++
++	if (k93_no_reload) {
++		pr_info("k93w skipping pmucontrol RES_RELOAD write (k93_no_reload=1)\n");
++		goto k93_skip_reload;
++	}
+ 	/* set PMUControl so a backplane reset does PMU state reload */
+ 	reg_addr = CORE_CC_REG(brcmf_chip_get_pmu(bus->ci)->base, pmucontrol);
+ 	reg_val = brcmf_sdiod_readl(sdiodev, reg_addr, &err);
+@@ -4063,7 +4199,10 @@
+ 	brcmf_sdiod_writel(sdiodev, reg_addr, reg_val, &err);
+ 	if (err)
+ 		goto fail;
++	pr_info("k93w wrote pmucontrol %08x\n", reg_val);
++	k93w_state(bus, "after-reload");
+ 
++k93_skip_reload:
+ 	sdio_release_host(sdiodev->func1);
+ 
+ 	brcmu_pktq_init(&bus->txq, (PRIOMASK + 1), TXQLEN);
+@@ -4201,6 +4340,69 @@
+ #define BRCMF_SDIO_FW_NVRAM	1
+ #define BRCMF_SDIO_FW_CLM	2
+ 
++
++/* k93w: dump the firmware's console ring (rte_console.log in dongle RAM). */
++static void k93w_fwcon(struct brcmf_sdio *bus, const char *why)
++{
++	struct sdpcm_shared sh;
++	struct rte_log_le log;
++	u32 buf, size, idx, i, start;
++	char *c, line[160];
++	int len = 0, err;
++
++	err = brcmf_sdio_readshared(bus, &sh);
++	if (err) {
++		pr_info("k93w fwcon (%s): readshared failed %d\n", why, err);
++		return;
++	}
++	pr_info("k93w fwcon (%s): shared flags %08x trap %08x assert line %u console %08x\n",
++		why, sh.flags, sh.trap_addr, sh.assert_line, sh.console_addr);
++	if (!sh.console_addr)
++		return;
++	err = brcmf_sdiod_ramrw(bus->sdiodev, false,
++				sh.console_addr + offsetof(struct rte_console, log_le),
++				(u8 *)&log, sizeof(log));
++	if (err)
++		return;
++	buf = le32_to_cpu(log.buf);
++	size = le32_to_cpu(log.buf_size);
++	idx = le32_to_cpu(log.idx);
++	pr_info("k93w fwcon: log buf %08x size %u idx %u\n", buf, size, idx);
++	if (!buf || !size || size > 16384 || idx >= size)
++		return;
++	c = kzalloc(size, GFP_KERNEL);
++	if (!c)
++		return;
++	err = brcmf_sdiod_ramrw(bus->sdiodev, false, buf, (u8 *)c, size);
++	if (err)
++		goto out;
++	/* oldest first: from idx around to idx-1; skip leading NULs */
++	start = idx;
++	for (i = 0; i < size; i++) {
++		char ch = c[(start + i) % size];
++
++		if (ch == 0)
++			continue;
++		if (ch == '\r')
++			continue;
++		if (ch == '\n' || len == sizeof(line) - 1) {
++			line[len] = 0;
++			if (len)
++				pr_info("k93w fwcon| %s\n", line);
++			len = 0;
++			if (ch == '\n')
++				continue;
++		}
++		line[len++] = (ch >= 0x20 && ch < 0x7f) ? ch : '.';
++	}
++	if (len) {
++		line[len] = 0;
++		pr_info("k93w fwcon| %s\n", line);
++	}
++out:
++	kfree(c);
++}
++
+ static void brcmf_sdio_firmware_callback(struct device *dev, int err,
+ 					 struct brcmf_fw_request *fwreq)
+ {
+@@ -4264,6 +4466,9 @@
+ 	err = sdio_enable_func(sdiod->func2);
+ 
+ 	brcmf_dbg(INFO, "enable F2: err=%d\n", err);
++	pr_info("k93w enable F2: err=%d\n", err);
++	if (err)
++		k93w_fwcon(bus, "F2 enable failed");
+ 
+ 	/* If F2 successfully enabled, set core and enable interrupts */
+ 	if (!err) {
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c	2026-11-28 21:14:02.163741884 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c	2026-11-29 01:42:44.945903578 +0000
+@@ -17,6 +17,7 @@
+ #include <linux/mmc/sdio_func.h>
+ #include <linux/mmc/card.h>
+ #include <linux/mmc/host.h>
++#include "../../../../../mmc/host/sdhci.h"
+ #include <linux/pm_runtime.h>
+ #include <linux/suspend.h>
+ #include <linux/errno.h>
+@@ -196,6 +197,26 @@
+ 	}
+ }
+ 
++/* k93 debug: never let the chip off the forced ALP clock */
++bool k93_force_alp = true;
++static bool k93_dbl_read = true;
++module_param(k93_dbl_read, bool, 0644);
++static bool k93_byte_mode = true;
++static bool k93_clr_tm;
++module_param(k93_clr_tm, bool, 0644);
++module_param(k93_byte_mode, bool, 0644);
++module_param(k93_force_alp, bool, 0644);
++
++u8 k93_csr_fix(u32 addr, u8 v)
++{
++	u8 nv = v | 0x20 | 0x01;	/* FORCE_HW_CLKREQ_OFF | FORCE_ALP */
++
++	if (!k93_force_alp || addr != SBSDIO_FUNC1_CHIPCLKCSR || nv == v || v == 0x28)
++		return v;
++	pr_info("k93w csr write %02x -> %02x (force_alp)\n", v, nv);
++	return nv;
++}
++
+ void brcmf_sdiod_change_state(struct brcmf_sdio_dev *sdiodev,
+ 			      enum brcmf_sdiod_state state)
+ {
+@@ -241,6 +262,192 @@
+ 	return err;
+ }
+ 
++
++/* k93w sequence test: raw 64/32-byte F1 CMD53s against SOCRAM, with the
++ * SDHCI host registers sampled after every one.  Alternating write/read
++ * always worked; this separates back-to-back reads from back-to-back writes.
++ */
++static void __iomem *k93_sdhci;
++
++static void k93w_hregs(int step, char op, u32 off, uint len, int err, const char *res)
++{
++	u32 ps = 0, is = 0, blk = 0, tm = 0;
++
++	if (k93_sdhci) {
++		ps = readl(k93_sdhci + 0x24);
++		is = readl(k93_sdhci + 0x30);
++		blk = readl(k93_sdhci + 0x04);
++		tm = readl(k93_sdhci + 0x0c);
++	}
++	pr_info("k93w seq %2d %c %3u @%04x err %d %-28s present %08x%s%s int %08x blk %08x cmd/tm %08x\n",
++		step, op, len, off, err, res, ps,
++		ps & 0x800 ? " RD_EN" : "", ps & 0x200 ? " RD_ACT" : "", is, blk, tm);
++}
++
++
++/* k93w: register snapshot to diff the "lagging" and "clean" read modes. */
++static void k93w_regdump(struct brcmf_sdio_dev *sd)
++{
++	u8 b[32];
++	u32 w[8];
++	int i, j, err;
++
++	for (j = 0; j < 2; j++) {	/* F0 CCCR 0x00-0x1f and vendor 0xf0-0xff */
++		unsigned int base = j ? 0xf0 : 0x00, cnt = j ? 16 : 32;
++
++		for (i = 0; i < cnt; i++)
++			b[i] = sdio_f0_readb(sd->func1, base + i, &err);
++		pr_info("k93w reg F0 %02x: %*ph\n", base, cnt, b);
++	}
++	for (i = 0; i < 32; i++)	/* F1 device registers 0x10000-0x1001f */
++		b[i] = sdio_readb(sd->func1, 0x10000 + i, &err);
++	pr_info("k93w reg F1 10000: %*ph\n", 32, b);
++	for (j = 0; j < 0x100; j += 0x20) {	/* SDIO device core 0x18011000 (double-read) */
++		for (i = 0; i < 8; i++)
++			w[i] = brcmf_sdiod_readl(sd, 0x18011000 + j + 4 * i, &err);
++		pr_info("k93w reg sdcore +%03x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
++			j, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
++	}
++}
++
++void k93w_seq(struct brcmf_sdio_dev *sd, u32 rambase)
++{
++	/* Lag model (v7): an F1 CMD53 read returns the data of the PREVIOUS
++	 * read unless a write came between.  Ops: W write, r read (raw, no
++	 * double read), X SDHCI DAT-line reset, C CMD52 read of CHIPCLKCSR.
++	 * pat 1 lives @0x300, pat 2 @0x320.  'want' is what a correct read gives. */
++	static const struct { char op; u16 off; u8 pat; } t[] = {
++		{ 'W', 0x300, 1 }, { 'W', 0x320, 2 }, { 'r', 0x300, 1 }, { 'r', 0x320, 2 },
++		{ 'X', 0, 0 }, { 'r', 0x300, 1 }, { 'r', 0x320, 2 }, { 'r', 0x300, 1 },
++		{ 'K', 0, 0 }, { 'r', 0x300, 1 }, { 'K', 0, 0 }, { 'r', 0x320, 2 },
++		{ 'K', 0, 0 }, { 'r', 0x300, 1 }, { 'K', 0, 0 }, { 'r', 0x320, 2 },
++		{ 'r', 0x300, 1 }, { 'r', 0x320, 2 }, { 'C', 0, 0 }, { 'r', 0x300, 1 },
++		{ 'C', 0, 0 }, { 'r', 0x320, 2 }, { 'K', 0, 0 }, { 'r', 0x300, 1 },
++		{ 'K', 0, 0 }, { 'r', 0x320, 2 },
++	};
++	u8 *b = kmalloc(64, GFP_KERNEL);
++	int i, j, q, err, bad;
++	char res[40];
++
++	if (!b)
++		return;
++	k93w_regdump(sd);
++	k93_sdhci = ioremap(0x30000000, 0x100);
++	for (i = 0; i < ARRAY_SIZE(t); i++) {
++		u32 addr = rambase + t[i].off;
++
++		err = 0;
++		if (t[i].op == 'X') {
++			if (k93_sdhci) {
++				u32 v = readl(k93_sdhci + 0x2c);
++
++				writel(v | (0x04u << 24), k93_sdhci + 0x2c);
++				for (j = 0; j < 1000 && (readl(k93_sdhci + 0x2c) & (0x04u << 24)); j++)
++					udelay(10);
++				snprintf(res, sizeof(res), "DAT reset (%d polls)", j);
++			} else {
++				snprintf(res, sizeof(res), "no ioremap");
++			}
++			k93w_hregs(i, 'X', 0, 0, 0, res);
++			continue;
++		}
++		if (t[i].op == 'A') {
++			if (k93_sdhci) {
++				u32 r28 = readl(k93_sdhci + 0x28), r2c = readl(k93_sdhci + 0x2c);
++				u32 r34 = readl(k93_sdhci + 0x34), r38 = readl(k93_sdhci + 0x38);
++
++				writel((r2c & 0x00ffffff) | (0x01u << 24), k93_sdhci + 0x2c);
++				for (j = 0; j < 1000 && (readl(k93_sdhci + 0x2c) & (0x01u << 24)); j++)
++					udelay(10);
++				writel(r28, k93_sdhci + 0x28);
++				writel((r2c & 0x00fffffb) | 0x1, k93_sdhci + 0x2c);	/* int clk on, SD clk off */
++				for (q = 0; q < 1000 && !(readl(k93_sdhci + 0x2c) & 0x2); q++)
++					udelay(10);
++				writel(r2c & 0x00ffffff, k93_sdhci + 0x2c);		/* SD clk back on */
++				writel(r34, k93_sdhci + 0x34);
++				writel(r38, k93_sdhci + 0x38);
++				snprintf(res, sizeof(res), "RESET_ALL (%d/%d polls)", j, q);
++			} else {
++				snprintf(res, sizeof(res), "no ioremap");
++			}
++			k93w_hregs(i, 'A', 0, 0, 0, res);
++			continue;
++		}
++		if (t[i].op == 'K') {
++			/* rewrite the backplane window low byte with its current value */
++			u8 v = sdio_readb(sd->func1, SBSDIO_FUNC1_SBADDRLOW, &err);
++
++			if (!err)
++				sdio_writeb(sd->func1, v, SBSDIO_FUNC1_SBADDRLOW, &err);
++			snprintf(res, sizeof(res), "CMD52 write SBADDRLOW=%02x", v);
++			k93w_hregs(i, 'K', 0, 0, err, res);
++			continue;
++		}
++		if (t[i].op == 'B' || t[i].op == 'D' || t[i].op == 'E') {
++			if (t[i].op == 'B') {
++				sdio_f0_writeb(sd->func1, 0x01, SDIO_CCCR_ABORT, &err);
++				snprintf(res, sizeof(res), "CCCR abort F1");
++			} else if (t[i].op == 'D') {
++				err = sdio_disable_func(sd->func1);
++				if (!err)
++					err = sdio_enable_func(sd->func1);
++				snprintf(res, sizeof(res), "F1 disable+enable");
++			} else {
++				err = sdio_set_block_size(sd->func1, sd->func1->cur_blksize);
++				snprintf(res, sizeof(res), "F1 set_block_size %u", sd->func1->cur_blksize);
++			}
++			k93w_hregs(i, t[i].op, 0, 0, err, res);
++			continue;
++		}
++		if (t[i].op == 'C') {
++			u8 c = sdio_readb(sd->func1, SBSDIO_FUNC1_CHIPCLKCSR, &err);
++
++			snprintf(res, sizeof(res), "CMD52 csr %02x", c);
++			k93w_hregs(i, 'C', 0, 0, err, res);
++			continue;
++		}
++		err = brcmf_sdiod_set_backplane_window(sd, addr);
++		addr &= SBSDIO_SB_OFT_ADDR_MASK;
++		addr |= SBSDIO_SB_ACCESS_2_4B_FLAG;
++		if (t[i].op == 'W') {
++			for (j = 0; j < 32; j++)
++				b[j] = (u8)(t[i].pat * 0x30 + j);
++			if (!err)
++				err = sdio_memcpy_toio(sd->func1, addr, b, 32);
++			snprintf(res, sizeof(res), "wrote pat %u (%02x..)", t[i].pat, b[0]);
++		} else {
++			memset(b, 0xee, 64);
++			if (!err)
++				err = sdio_memcpy_fromio(sd->func1, b, addr, 32);
++			bad = -1;
++			for (j = 0; j < 32; j++)
++				if (b[j] != (u8)(t[i].pat * 0x30 + j)) {
++					bad = j;
++					break;
++				}
++			if (bad < 0)
++				snprintf(res, sizeof(res), "match pat %u", t[i].pat);
++			else
++				snprintf(res, sizeof(res), "BAD want pat %u got %02x%02x%02x%02x",
++					 t[i].pat, b[0], b[1], b[2], b[3]);
++		}
++		k93w_hregs(i, t[i].op, t[i].off, 32, err, res);
++		if (k93_sdhci && t[i].op == 'r') {
++			u32 ps = readl(k93_sdhci + 0x24), w[8];
++			int q;
++
++			for (q = 0; q < 8; q++)
++				w[q] = readl(k93_sdhci + 0x20);
++			pr_info("k93w seq %2d port: present %08x then %08x | 0x20 x8: %08x %08x %08x %08x %08x %08x %08x %08x\n",
++				i, ps, readl(k93_sdhci + 0x24), w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
++		}
++	}
++	if (k93_sdhci)
++		iounmap(k93_sdhci);
++	k93_sdhci = NULL;
++	kfree(b);
++}
++
+ u32 brcmf_sdiod_readl(struct brcmf_sdio_dev *sdiodev, u32 addr, int *ret)
+ {
+ 	u32 data = 0;
+@@ -254,6 +461,8 @@
+ 	addr |= SBSDIO_SB_ACCESS_2_4B_FLAG;
+ 
+ 	data = sdio_readl(sdiodev->func1, addr, &retval);
++	if (k93_dbl_read && !retval)	/* reads lag by one: re-read the same address */
++		data = sdio_readl(sdiodev->func1, addr, &retval);
+ 
+ out:
+ 	if (ret)
+@@ -281,6 +490,25 @@
+ 		*ret = retval;
+ }
+ 
++/* k93w: on this BCM4329 an F1 CMD53 read returns the data of the previous
++ * read (the lag survives an SDHCI DAT reset, so it is chip-side).  Read in
++ * chunks that are each a single CMD53 (<= 64 B) and issue each one twice:
++ * the second is a read straight after a read of the same address.
++ */
++static int k93_f1_read(struct sdio_func *func, u8 *buf, u32 addr, unsigned int len)
++{
++	unsigned int off, n;
++	int err = 0;
++
++	for (off = 0; off < len && !err; off += n) {
++		n = min(len - off, 64u);
++		err = sdio_memcpy_fromio(func, buf + off, addr + off, n);
++		if (!err)
++			err = sdio_memcpy_fromio(func, buf + off, addr + off, n);
++	}
++	return err;
++}
++
+ static int brcmf_sdiod_skbuff_read(struct brcmf_sdio_dev *sdiodev,
+ 				   struct sdio_func *func, u32 addr,
+ 				   struct sk_buff *skb)
+@@ -294,8 +522,11 @@
+ 
+ 	switch (func->num) {
+ 	case 1:
+-		err = sdio_memcpy_fromio(func, ((u8 *)(skb->data)), addr,
+-					 req_sz);
++		if (k93_dbl_read)
++			err = k93_f1_read(func, (u8 *)skb->data, addr, req_sz);
++		else
++			err = sdio_memcpy_fromio(func, ((u8 *)(skb->data)), addr,
++						 req_sz);
+ 		break;
+ 	case 2:
+ 		err = sdio_readsb(func, ((u8 *)(skb->data)), addr, req_sz);
+@@ -1052,6 +1283,25 @@
+ 
+ 	/* Set MMC_QUIRK_LENIENT_FN0 for this card */
+ 	func->card->quirks |= MMC_QUIRK_LENIENT_FN0;
++	{
++		struct sdhci_host *sh = mmc_priv(func->card->host);
++
++		if (k93_clr_tm)
++			sh->quirks2 |= SDHCI_QUIRK2_CLEAR_TRANSFERMODE_REG_BEFORE_CMD;
++		else
++			sh->quirks2 &= ~SDHCI_QUIRK2_CLEAR_TRANSFERMODE_REG_BEFORE_CMD;
++		if (func->num == 1)
++			pr_info("k93w sdhci quirks2 now %08x (k93_clr_tm=%d)\n", sh->quirks2, k93_clr_tm);
++	}
++	if (func->card->host->max_blk_size == 64) {	/* left by an earlier k93_max_bytes=64 load */
++		func->card->host->max_blk_size = 1024;
++		pr_info("k93w restored host max_blk_size 64 -> 1024\n");
++	}
++	if (k93_byte_mode && func->card->cccr.multi_block) {
++		func->card->cccr.multi_block = 0;
++		pr_info("k93w SDIO block mode off: every CMD53 in byte mode (k93_byte_mode=1, F1 max_blksize %u cur %u)\n",
++			func->max_blksize, func->cur_blksize);
++	}
+ 
+ 	/* Consume func num 1 but dont do anything with it. */
+ 	if (func->num == 1)
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.h	2026-11-28 21:14:30.161157675 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/sdio.h	2026-11-29 00:41:07.236416030 +0000
+@@ -300,8 +300,10 @@
+ #define brcmf_sdiod_readb(sdiodev, addr, r) \
+ 	sdio_readb((sdiodev)->func1, (addr), (r))
+ 
+-#define brcmf_sdiod_writeb(sdiodev, addr, v, ret) \
+-	sdio_writeb((sdiodev)->func1, (v), (addr), (ret))
++u8 k93_csr_fix(u32 addr, u8 v);
++extern bool k93_force_alp;
++void k93w_seq(struct brcmf_sdio_dev *sd, u32 rambase);
++#define brcmf_sdiod_writeb(sdiodev, addr, v, ret) sdio_writeb((sdiodev)->func1, k93_csr_fix((addr), (v)), (addr), (ret))
+ 
+ u32 brcmf_sdiod_readl(struct brcmf_sdio_dev *sdiodev, u32 addr, int *ret);
+ void brcmf_sdiod_writel(struct brcmf_sdio_dev *sdiodev, u32 addr, u32 data,
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c	2026-11-29 00:53:43.826125387 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c	2026-11-29 00:53:43.841222155 +0000
+@@ -439,7 +439,7 @@
+ 	if (err) {
+ 		bphy_err(drvr, "BRCMF_C_SET_SCAN_CHANNEL_TIME error (%d)\n",
+ 			 err);
+-		goto done;
++		err = 0;	/* k93w: old (4.221) 4329 firmware rejects it; not fatal */
+ 	}
+ 
+ 	/* Setup default scan unassoc time */
+@@ -448,7 +448,7 @@
+ 	if (err) {
+ 		bphy_err(drvr, "BRCMF_C_SET_SCAN_UNASSOC_TIME error (%d)\n",
+ 			 err);
+-		goto done;
++		err = 0;	/* k93w: old (4.221) 4329 firmware rejects it; not fatal */
+ 	}
+ 
+ 	/* Enable tx beamforming, errors can be ignored (not supported) */
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c	2026-11-29 00:56:09.907927726 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c	2026-11-29 02:10:11.508639676 +0000
+@@ -1717,8 +1717,24 @@
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_set_wsec);
+ 
++static char k93_passphrase[64];	/* test only; mode 0 so it is not readable in sysfs */
++module_param_string(k93_passphrase, k93_passphrase, sizeof(k93_passphrase), 0);
++
+ static int brcmf_set_pmk(struct brcmf_if *ifp, const u8 *pmk_data, u16 pmk_len)
+ {
++	/* k93w: 4.221 firmware takes the PMK as 64 ASCII hex chars (as DHD
++	 * does), not 32 raw bytes. */
++	if (pmk_data && k93_passphrase[0]) {	/* k93w test: let the firmware derive the PMK */
++		size_t n = strlen(k93_passphrase);
++
++		return brcmf_set_wsec(ifp, k93_passphrase, n, BRCMF_WSEC_PASSPHRASE);
++	}
++	if (pmk_data && pmk_len == 32) {
++		u8 hex[64];
++
++		bin2hex(hex, pmk_data, 32);
++		return brcmf_set_wsec(ifp, hex, sizeof(hex), BRCMF_WSEC_PASSPHRASE);
++	}
+ 	return brcmf_set_wsec(ifp, pmk_data, pmk_len, 0);
+ }
+ 
+@@ -2485,6 +2501,10 @@
+ 			bphy_err(drvr, "failed to enable fw supplicant\n");
+ 			goto done;
+ 		}
++	} else {
++		/* k93w: Apple 4.221 firmware may default to its own supplicant;
++		 * hand EAPOL to the host when not offloading. */
++		(void)brcmf_fil_iovar_int_set(ifp, "sup_wpa", 0);
+ 	}
+ 
+ 	if (profile->use_fwsup == BRCMF_PROFILE_FWSUP_PSK)
+@@ -3408,7 +3428,8 @@
+ 
+ 	bss_list = (struct brcmf_scan_results *)cfg->escan_info.escan_buf;
+ 	if (bss_list->count != 0 &&
+-	    bss_list->version != BRCMF_BSS_INFO_VERSION) {
++	    bss_list->version != BRCMF_BSS_INFO_VERSION &&
++	    bss_list->version != 108) {	/* k93w: 4.221 firmware; v108 = v109 minus SNR, IEs via ie_offset */
+ 		bphy_err(drvr, "Version %d != WL_BSS_INFO_VERSION\n",
+ 			 bss_list->version);
+ 		return -EOPNOTSUPP;
+@@ -6103,6 +6124,11 @@
+ 		return true;
+ 	}
+ 
++	/* k93w: 4.221 firmware first sends SET_SSID/ABORT (the scan it cancels),
++	 * then SET_SSID/SUCCESS for the join; the abort is not the result. */
++	if (event == BRCMF_E_SET_SSID && status == BRCMF_E_STATUS_ABORT)
++		return false;
++
+ 	if (event == BRCMF_E_SET_SSID && status != BRCMF_E_STATUS_SUCCESS) {
+ 		brcmf_dbg(CONN, "Processing connecting & no network found\n");
+ 		return true;
+@@ -7064,6 +7090,8 @@
+ 					channel->flags |=
+ 						IEEE80211_CHAN_NO_IR;
+ 			}
++			else	/* k93w: minioctl firmware has no per_chan_info; optional */
++				err = 0;
+ 		}
+ 	}
+ 
+@@ -7759,7 +7787,7 @@
+ 	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_FAKEFRAG, 1);
+ 	if (err) {
+ 		bphy_err(drvr, "failed to set frameburst mode\n");
+-		goto default_conf_out;
++		err = 0;	/* k93w: minioctl firmware has no FAKEFRAG; optional */
+ 	}
+ 
+ 	cfg->dongle_up = true;
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c	2026-11-29 01:35:16.664206300 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c	2026-11-29 01:35:16.679366905 +0000
+@@ -17,6 +17,9 @@
+ #include "debug.h"
+ #include "chip.h"
+ 
++static bool k93_skip_capext = true;
++module_param(k93_skip_capext, bool, 0644);
++
+ /* SOC Interconnect types (aka chip types) */
+ #define SOCI_SB		0
+ #define SOCI_AI		1
+@@ -1096,6 +1099,12 @@
+ 	/* get chipcommon capabilites */
+ 	pub->cc_caps = chip->ops->read32(chip->ctx,
+ 					 CORE_CC_REG(base, capabilities));
++	if (k93_skip_capext && pub->chip == BRCM_CC_4329_CHIP_ID) {
++		/* k93w: this read gets a data CRC error every boot; the SDHCI
++		 * error-path reset that follows is a suspect for the read lag. */
++		pub->cc_caps_ext = 0;
++		pr_info("k93w skipping chipcommon capabilities_ext read (k93_skip_capext=1)\n");
++	} else
+ 	pub->cc_caps_ext = chip->ops->read32(chip->ctx,
+ 					     CORE_CC_REG(base,
+ 							 capabilities_ext));
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c	2026-11-29 01:56:49.272526811 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.c	2026-11-29 01:57:13.198046026 +0000
+@@ -184,6 +184,42 @@
+ }
+ 
+ 
++
++/* k93w: Apple's 4.221 "minioctl" BCM4329 firmware lacks some named iovars
++ * that have classic numbered ioctls.  Map name -> WLC_{GET,SET}_* for the
++ * 4-byte ones brcmfmac's connect path needs. */
++static u32 k93_legacy_cmd(const char *name, bool set)
++{
++	static const struct { const char *name; u32 get, set; } m[] = {
++		{ "wpa_auth", 164, 165 },	/* WLC_{GET,SET}_WPA_AUTH */
++		{ "wsec",     133, 134 },	/* WLC_{GET,SET}_WSEC */
++		{ "auth",      21,  22 },	/* WLC_{GET,SET}_AUTH */
++	};
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(m); i++)
++		if (!strcmp(name, m[i].name))
++			return set ? m[i].set : m[i].get;
++	return 0;
++}
++
++static s32 k93_legacy_retry(struct brcmf_if *ifp, const char *name, void *data,
++			    u32 len, bool set, s32 err)
++{
++	u32 cmd;
++
++	if (err != -EBADE || len != 4 || ifp->bsscfgidx != 0)
++		return err;
++	cmd = k93_legacy_cmd(name, set);
++	if (!cmd)
++		return err;
++	err = set ? brcmf_fil_cmd_data_set(ifp, cmd, data, len) :
++		    brcmf_fil_cmd_data_get(ifp, cmd, data, len);
++	pr_info("k93w %s \"%s\" unsupported as iovar; legacy ioctl %u -> %d\n",
++		set ? "set" : "get", name, cmd, err);
++	return err;
++}
++
+ s32
+ brcmf_fil_iovar_data_set(struct brcmf_if *ifp, const char *name, const void *data,
+ 			 u32 len)
+@@ -209,7 +245,7 @@
+ 	}
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, (void *)data, len, true, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_iovar_data_set);
+ 
+@@ -241,7 +277,7 @@
+ 			   min_t(uint, len, MAX_HEX_DUMP_LEN), "data\n");
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, data, len, false, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_iovar_data_get);
+ 
+@@ -316,7 +352,7 @@
+ 	}
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, data, len, true, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_bsscfg_data_set);
+ 
+@@ -347,7 +383,7 @@
+ 			   min_t(uint, len, MAX_HEX_DUMP_LEN), "data\n");
+ 
+ 	mutex_unlock(&drvr->proto_block);
+-	return err;
++	return k93_legacy_retry(ifp, name, data, len, false, err);
+ }
+ BRCMF_EXPORT_SYMBOL_GPL(brcmf_fil_bsscfg_data_get);
+ 
+--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c	2026-11-29 01:59:05.333795936 +0000
++++ a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c	2026-11-29 01:59:05.348630562 +0000
+@@ -271,6 +271,9 @@
+ 			  brcmf_fweh_event_name(code), code, event->code,
+ 			  event->emsg.ifidx, event->emsg.bsscfgidx,
+ 			  event->emsg.addr);
++		/* k93w: 4.221 4329 firmware sends SET_SSID/PSK_SUP/ROAM with bsscfg 255 */
++		if (event->emsg.bsscfgidx == 0xff && event->emsg.ifidx == 0)
++			event->emsg.bsscfgidx = 0;
+ 		if (event->emsg.bsscfgidx >= BRCMF_MAX_IFS) {
+ 			bphy_err(drvr, "invalid bsscfg index: %u\n",
+ 				 event->emsg.bsscfgidx);

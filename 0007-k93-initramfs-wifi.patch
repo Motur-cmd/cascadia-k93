@@ -1,0 +1,102 @@
+k93: Wi-Fi at boot in the Cascadia initramfs (BCM4329 on SDIO)
+
+Against the p105 initramfs tree (CONFIG_INITRAMFS_SOURCE).  Also install
+into it, from the kernel build:
+  lib/modules/6.12.0/kernel/drivers/net/wireless/broadcom/brcm80211/
+      brcmutil/brcmutil.ko  brcmfmac/brcmfmac.ko  brcmfmac/wcc/brcmfmac-wcc.ko
+  (strip --strip-debug), modules.builtin, a three-line modules.order, then
+  `depmod -b <initramfs-root> 6.12.0`.
+  lib/firmware/brcm/brcmfmac4329-sdio.{bin,txt} were already there.
+
+* init: copies the 4329 firmware, BCM43291A0.hcd, modprobe.d/brcmfmac.conf
+  and /lib/modules/$(uname -r) into the NFS root at switch_root, as it
+  already does for p105's 4334 files.
+* usr/bin/wifi: k93 has no HSIC chip to power-cycle through EHCI; loading
+  is `modprobe brcmfmac`, a reset is a driver reload.
+* etc/modprobe.d/brcmfmac.conf: feature_disable=0x2000 (host supplicant).
+
+With /etc/wifi/auto and a network in /etc/wifi/networks (`wifi connect
+SSID PASS` once, then `wifi auto on`) stage 2 joins at boot.
+
+--- a/init	2026-11-29 02:51:59.002592973 +0000
++++ b/init	2026-11-29 02:51:59.018370978 +0000
+@@ -185,11 +185,21 @@
+             for f in /sbin/z2-boot /sbin/p105-keys /lib/firmware/P105.mtprops /lib/firmware/mtcal.bin /bin/busybox.static /usr/bin/wifi \
+                      /usr/bin/bluetooth /lib/firmware/brcm/BCM4334B0.hcd \
+                      /lib/firmware/brcm/brcmfmac4334.bin /sbin/nandctl /sbin/iosnand /usr/bin/ios \
+-                     /lib/firmware/apple/sgx543.fw /etc/motd /etc/asound.conf; do
++                     /lib/firmware/apple/sgx543.fw /etc/motd /etc/asound.conf \
++                     /lib/firmware/brcm/brcmfmac4329-sdio.bin /lib/firmware/brcm/brcmfmac4329-sdio.txt \
++                     /lib/firmware/brcm/BCM43291A0.hcd /etc/modprobe.d/brcmfmac.conf; do
+                 [ -f "$f" ] || continue
+                 mkdir -p "/newroot${f%/*}" 2>/dev/null
+                 cp -p "$f" "/newroot$f" 2>/dev/null || true
+             done
++            # k93: the Wi-Fi modules (brcmutil, brcmfmac, brcmfmac-wcc) and their
++            # modules.dep, so that modprobe and brcmfmac's request_module work on
++            # the NFS root too.  The image's copy wins: it matches this kernel.
++            if [ -d /lib/modules/$(uname -r) ]; then
++                mkdir -p /newroot/lib/modules 2>/dev/null
++                rm -rf "/newroot/lib/modules/$(uname -r)" 2>/dev/null
++                cp -a "/lib/modules/$(uname -r)" /newroot/lib/modules/ 2>/dev/null || true
++            fi
+             # One ssh host key for the device, whichever root it booted: the one
+             # this image carries (./cascadia build makes it once and keeps it).
+             if [ -f /etc/dropbear/dropbear_ed25519_host_key ]; then
+--- a/usr/bin/wifi	2026-11-29 02:52:19.601170043 +0000
++++ b/usr/bin/wifi	2026-11-29 02:52:19.616609806 +0000
+@@ -1,5 +1,5 @@
+ #!/bin/sh
+-# wifi -- Wi-Fi on the iPad (BCM4334 on HSIC, wlan0), the short way.
++# wifi -- Wi-Fi on the iPad (k93: BCM4329 on SDIO, wlan0), the short way.
+ #
+ #   wifi                        where things stand, and what to type next
+ #   wifi scan                   the networks in range
+@@ -35,24 +35,29 @@
+     apk add iw wpa_supplicant >/dev/null 2>&1 || die "apk add iw wpa_supplicant failed -- is the USB network up?"
+ }
+ 
+-# The chip's power: unbinding EHCI powers the host PHY down, and with it the
+-# chip's REG_ON and its sleep clock (phy-apple-s5l-usb); binding it again
+-# starts the whole bring-up over -- boot ROM, firmware download, the HSIC
+-# reset, the firmware enumerating.  The same regulator writes as at boot.
+-EHCI=36400000.usb
+-EHCI_DRV=/sys/bus/platform/drivers/ehci-platform
++# k93: the BCM4329 sits on the A5's SDIO host (sdhci-s5l8940x); brcmfmac is a
++# module (with brcmfmac-wcc, which it loads itself), options in
++# /etc/modprobe.d/brcmfmac.conf.  "Power-cycling" is a driver reload: rmmod
++# drops REG_ON through the SDIO power sequence, modprobe brings the chip up
++# from its boot ROM again.  A reload straight after a load whose firmware ran
++# sometimes fails the download once (K93-PORT-NOTES.md, 2026-11-29); the
++# second try works, and need_chip makes two.
++chip_load() {
++    [ -d /sys/module/brcmfmac ] || modprobe brcmfmac 2>/dev/null
++}
+ chip_cycle() {
+-    [ -e $EHCI_DRV/$EHCI ] && echo $EHCI > $EHCI_DRV/unbind
++    ip link set $IF down 2>/dev/null
++    modprobe -r brcmfmac_wcc brcmfmac 2>/dev/null
+     sleep 1
+-    echo $EHCI > $EHCI_DRV/bind
++    modprobe brcmfmac
+ }
+ 
+ # brcmfmac makes wlan0 a few seconds into boot; at boot this may run first.
+-# Now and then the chip does not come back on the bus after its firmware
+-# starts -- the HSIC port stays "not attached", DEVICE_READY never moves,
+-# and only power brings it back (2026-10-02).  So: 15 s, then power it off
+-# and on, twice at most.
++# If wlan0 does not appear in 15 s (firmware download failed, F2 never
++# ready), reload the driver, twice at most.  (On p105 this was the HSIC
++# port not re-attaching after the firmware started.)
+ need_chip() {
++    chip_load
+     tries=0; i=0
+     while [ ! -d /sys/class/net/$IF ]; do
+         if [ $i -ge 30 ]; then
+--- /dev/null	2026-11-16 00:53:09.135429080 +0000
++++ b/etc/modprobe.d/brcmfmac.conf	2026-11-29 02:51:41.669852764 +0000
+@@ -0,0 +1,3 @@
++# k93: Apple 4.221 BCM4329 firmware -- run the WPA 4-way handshake on the host
++# (wpa_supplicant), not in the firmware: feature_disable bit 13 = FWSUP.
++options brcmfmac feature_disable=0x2000

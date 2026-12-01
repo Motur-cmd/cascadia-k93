@@ -1,0 +1,28 @@
+k93: wifi -- `iw dev wlan0 link` without stderr in "up" and "status"
+
+Against the p105 initramfs tree, after 0008. iw prints the link, then asks
+for station statistics; when the firmware refuses (see 0009) iw printed
+"command failed: No error information (-52)" into /tmp/wifi.log at every
+boot. The parts used (SSID, frequency, signal, bitrate) are on stdout. In
+bundle clean19.
+
+--- a/usr/bin/wifi
++++ b/usr/bin/wifi
+@@ -155,7 +155,7 @@
+     elif [ ! -d /sys/class/net/$IF ]; then
+         say "No $IF -- the Wi-Fi chip did not come up; 'wifi reset' power-cycles it."
+     elif connected; then
+-        iw dev $IF link | awk '
++        iw dev $IF link 2>/dev/null | awk '
+             /^Connected/  { bssid = $3 }
+             /SSID:/       { sub(/^[ \t]*SSID: /, ""); ssid = $0 }
+             /freq:/       { freq = int($2) }
+@@ -230,7 +230,7 @@
+         [ -e "$1" ] || die "no remembered networks: wifi connect SSID [PASSWORD]"
+         need_tools; need_if
+         say "Joining a remembered network..."
+-        start "$@" && say "Connected: $(iw dev $IF link | sed -n 's/^[[:space:]]*SSID: //p'), $(addr4)" ;;
++        start "$@" && say "Connected: $(iw dev $IF link 2>/dev/null | sed -n 's/^[[:space:]]*SSID: //p'), $(addr4)" ;;
+     down)
+         stop; say "Wi-Fi disconnected." ;;
+     chip)

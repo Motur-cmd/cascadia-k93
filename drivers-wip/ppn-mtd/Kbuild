@@ -1,0 +1,1 @@
+obj-m := k93-ppn-mtd.o

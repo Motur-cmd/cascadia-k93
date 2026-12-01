@@ -1,0 +1,69 @@
+--- init.before-clean20	2026-11-29 02:51:59.018370978 +0000
++++ init	2026-12-01 00:12:09.371542535 +0000
+@@ -124,6 +124,32 @@
+ fi
+ msg "P105: ACM nodes: $(ls -d /dev/ttyGS* 2>/dev/null | tr '\n' ' ')"
+ 
++# -------------------------------------------------------------- NAND root ---
++# k93 (2026-11-30): Linux's own root on the iPad's NAND -- UBIFS on ubi0:rootfs,
++# UBI attached by the kernel (k93-nand built in, ubi.mtd=k93-nand on the
++# command line).  Tried first.  It is the root when it mounts, has a stage 2,
++# and holds no /etc/k93/use-nfs -- the escape hatch: create that file on the
++# NAND root to boot the NFS root instead.  The NFS root's post-mount steps
++# below then run for it too.  Anything else falls through to NFS, then RAM.
++ROOTKIND=
++if [ -e /sys/class/ubi/ubi0 ]; then
++    mkdir -p /newroot
++    if mount -t ubifs ubi0:rootfs /newroot 2>/dev/kmsg; then
++        if [ -x /newroot/sbin/p105-stage2 ] && [ ! -e /newroot/etc/k93/use-nfs ]; then
++            ROOTKIND=nand
++            NFSROOT="ubi0:rootfs (the NAND)"
++            msg "P105: NAND root mounted (ubi0:rootfs)"
++        else
++            msg "P105: NAND root has /etc/k93/use-nfs or no stage 2 -- trying NFS"
++            umount /newroot 2>/dev/null
++        fi
++    else
++        msg "P105: ubi0:rootfs did not mount -- trying NFS"
++    fi
++else
++    msg "P105: no UBI device (k93-nand not attached) -- trying NFS"
++fi
++
+ # --------------------------------------------------------------- NFS root ---
+ # /etc/nfsroot holds "host:/exported/path" and is written by
+ # tools/mac-nfs-export.sh; absent, this whole block is skipped and we stay in
+@@ -133,9 +159,11 @@
+ # nolock because NLM would want rpc.statd running locally, and nothing here
+ # needs POSIX locks across the link.  vers=3 because macOS's nfsd serves v2/v3
+ # only -- there is no v4 to negotiate.
+-if [ -f /etc/nfsroot ] && [ -x /sbin/mount.nfs ]; then
+-    NFSROOT=$(cat /etc/nfsroot)
+-    msg "P105: trying NFS root $NFSROOT"
++if [ "$ROOTKIND" = nand ] || { [ -f /etc/nfsroot ] && [ -x /sbin/mount.nfs ]; }; then
++    if [ "$ROOTKIND" != nand ]; then
++        NFSROOT=$(cat /etc/nfsroot)
++        msg "P105: trying NFS root $NFSROOT"
++    fi
+     mkdir -p /newroot
+     # retry=0 with a short timeo, tried a handful of times, rather than one
+     # call with mount.nfs's defaults.  Its default retry window is two minutes,
+@@ -145,7 +173,8 @@
+     # RAM root, and it is exactly what a flash without ./cascadia link produced.
+     nfs_try=0
+     nfs_ok=0
+-    while [ $nfs_try -lt 5 ]; do
++    [ "$ROOTKIND" = nand ] && nfs_ok=1
++    while [ $nfs_ok = 0 ] && [ $nfs_try -lt 5 ]; do
+         nfs_try=$((nfs_try+1))
+         if mount -t nfs \
+                 -o nolock,vers=3,proto=tcp,mountproto=tcp,rsize=8192,wsize=8192,retry=0,timeo=50,retrans=1 \
+@@ -156,7 +185,7 @@
+         settle
+     done
+     if [ $nfs_ok = 1 ]; then
+-        msg "P105: NFS root mounted (try $nfs_try)"
++        [ "$ROOTKIND" = nand ] || msg "P105: NFS root mounted (try $nfs_try)"
+         if [ -x /newroot/sbin/p105-stage2 ]; then
+             cp /etc/resolv.conf /newroot/etc/resolv.conf 2>/dev/null || true
+             cp /etc/build-date  /newroot/etc/build-date  2>/dev/null || true

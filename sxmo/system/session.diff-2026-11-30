@@ -1,0 +1,35 @@
+--- /root/session.before-bluetoothd
++++ /etc/k93/session
+@@ -7,6 +7,8 @@
+ #   udev       libinput needs its database; Sxmo's rules add
+ #              /dev/input/by-path/first-touchscreen for lisgd
+ #   dbus       the system bus, which Sxmo's tools ask for
++#   bluetoothd Bluetooth (bluez), for Sxmo's Bluetooth menu
++#   iio-sensor-proxy  the accelerometer, for Autorotate
+ #   seatd      gives the user k93 the display and input devices
+ #   ntpd       the clock (no RTC here): once, as soon as Wi-Fi answers
+ #   Sxmo       sxmo_swayinit.sh as k93 (/usr/bin/sxmo_deviceprofile_apple,k93ap.sh)
+@@ -25,6 +27,23 @@
+ 	dbus-uuidgen --ensure 2>/dev/null
+ 	dbus-daemon --system
+ fi
++
++# Bluetooth: bluez on the BCM43291A0 (hci0, hci_uart_bcm; its address comes
++# from the DT). Sxmo's Bluetooth menu runs bluetoothctl, which waits forever
++# with no bluetoothd -- and that held every later gesture (2026-11-30).
++if [ -x /usr/lib/bluetooth/bluetoothd ] && ! pidof bluetoothd >/dev/null; then
++	setsid /usr/lib/bluetooth/bluetoothd </dev/null >/tmp/bluetoothd.log 2>&1 &
++fi
++
++# the accelerometer (lis331dlh) for Sxmo's Autorotate: iio-sensor-proxy on the
++# system bus. Its buffered mode fails here (no trigger); polling works.
++if [ -x /usr/libexec/iio-sensor-proxy ] && ! pidof iio-sensor-proxy >/dev/null; then
++	setsid /usr/libexec/iio-sensor-proxy </dev/null >/tmp/iio-sensor-proxy.log 2>&1 &
++fi
++
++# Wi-Fi networks added from the Networks menu (/etc/k93/wifi-networks.conf;
++# the boot network comes from the bundle)
++[ -x /usr/local/sbin/k93-wifi ] && /usr/local/sbin/k93-wifi restore >/dev/null 2>&1
+ 
+ pidof seatd >/dev/null || { seatd -g seat >/tmp/seatd.log 2>&1 & }
+ 

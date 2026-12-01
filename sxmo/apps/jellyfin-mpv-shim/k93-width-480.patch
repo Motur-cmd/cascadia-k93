@@ -1,0 +1,15 @@
+--- a/jellyfin_mpv_shim/utils.py
++++ b/jellyfin_mpv_shim/utils.py
+@@ -323,6 +323,12 @@
+             },
+         )
+ 
++    # k93 (iPad 2): no hardware decoding and software OpenGL -- 720x480 h264
++    # already dropped 3 frames in 4.  Videos wider than 480 px are scaled
++    # down by the server (480x318 played with ~2% dropped).  2026-11-30;
++    # a package upgrade undoes this (original: /root/jellyfin-mpv-shim-utils.py.orig).
++    profile["CodecProfiles"].append({"Type": "Video", "Conditions": [
++        {"Condition": "LessThanEqual", "Property": "Width", "Value": "480", "IsRequired": False}]})
+     return profile
+ 
+ 

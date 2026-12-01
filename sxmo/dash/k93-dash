@@ -1,0 +1,28 @@
+#!/bin/sh
+# /usr/local/bin/k93-dash -- the home screen (k93-dash-ui, a terminal UI) full
+# screen in foot, on its own sway workspace "home".  2026-11-30.
+# Started once by the session (`exec k93-dash` in ~/.config/sxmo/sway); it
+# keeps the home screen up: if foot or the UI ever exits, it is started again.
+#
+# Apps open on workspace 1 (the UI switches there before starting one), so they
+# never split the screen with the home screen; Home (k93_home.sh) closes the
+# app in front and comes back here when nothing is left.
+#
+# TERM=xterm-256color: foot is xterm-compatible, and tcell then needs no foot
+# terminfo entry.  Font 14 gives boxed buttons ~66 px tall, a fingertip.
+pidfile=${XDG_RUNTIME_DIR:-/tmp}/k93-dash.pid
+if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+	swaymsg -q workspace home
+	exit 0
+fi
+echo $$ > "$pidfile"
+swaymsg -q 'for_window [app_id="k93-dash"] move container to workspace home'
+swaymsg -q workspace home
+while swaymsg -t get_version >/dev/null 2>&1; do
+	foot --app-id=k93-dash --title=Home \
+		-o font=monospace:size=14 -o pad=2x2 -o scrollback.lines=0 \
+		-o cursor.blink=no \
+		env TERM=xterm-256color /usr/local/bin/k93-dash-ui 2>>/tmp/k93-dash.log
+	sleep 1
+done
+rm -f "$pidfile"

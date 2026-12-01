@@ -1,0 +1,31 @@
+#!/bin/sh
+# /usr/local/sbin/rc-service -- k93 shim. The k93 boots with p105-stage2 as
+# init, not OpenRC, so OpenRC's rc-service is absent. Sxmo's scripts
+# (sxmo_bluetoothtoggle.sh, the Bluetooth menu's restart) call
+# "rc-service bluetooth start|stop|restart"; this runs bluetoothd for them
+# the way /etc/k93/session does. Any other service: not handled (exit 1).
+svc=$1 act=$2
+BTD=/usr/lib/bluetooth/bluetoothd
+start_bt() {
+	pidof bluetoothd >/dev/null && return 0
+	setsid "$BTD" </dev/null >/tmp/bluetoothd.log 2>&1 &
+	n=0; while ! pidof bluetoothd >/dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
+	pidof bluetoothd >/dev/null
+}
+stop_bt() {
+	P=$(pidof bluetoothd) || return 0
+	kill $P
+	n=0; while pidof bluetoothd >/dev/null && [ $n -lt 30 ]; do sleep 0.1; n=$((n + 1)); done
+	! pidof bluetoothd >/dev/null
+}
+case "$svc" in
+	bluetooth)
+		case "$act" in
+			start) start_bt ;;
+			stop) stop_bt ;;
+			restart) stop_bt && start_bt ;;
+			status) pidof bluetoothd >/dev/null && echo " * status: started" || { echo " * status: stopped"; exit 3; } ;;
+			*) echo "rc-service (k93 shim): bluetooth: unknown action $act" >&2; exit 1 ;;
+		esac ;;
+	*) echo "rc-service (k93 shim): no OpenRC here; $svc is not handled" >&2; exit 1 ;;
+esac

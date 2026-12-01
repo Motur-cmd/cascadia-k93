@@ -1,0 +1,220 @@
+--- upstream/ppn.h	2026-11-30 17:11:35.049893800 -0600
++++ ppn.h	2026-11-30 17:23:20.415267500 -0600
+@@ -13,11 +13,22 @@
+ #include <stdint.h>
+ 
+ #define PPN_BUSES               2
++#ifdef PPN_K93
++/* k93 (iPad 2 Wi-Fi, 32 GB), read on the device 2026-11-30: PPN v1.0.6
++ * (READ ID 50 50 4E 01 00 06, firmware "020076P"), one package on CE0 of each
++ * bus, 4 CAUs x 2048 blocks x 256 pages of 8192 + 32 bytes.  iBEC leaves the
++ * bus in SDR (FMC_ON 1).  The p105's 4112-byte chunk layout does NOT hold:
++ * the metadata is whitened and sits in the spare bytes at the end. */
++#define PPN_CAUS                4
++#define PPN_BLOCKS              2048
++#define PPN_PAGE_RAW            8224
++#else
+ #define PPN_CAUS                2
+-#define PPN_DIES                (PPN_BUSES * PPN_CAUS)
+ #define PPN_BLOCKS              1064
+-#define PPN_PAGES               256
+ #define PPN_PAGE_RAW            16448
++#endif
++#define PPN_DIES                (PPN_BUSES * PPN_CAUS)
++#define PPN_PAGES               256
+ #define PPN_CHUNK               4112            /* 1024 + 16 meta + 3072 */
+ #define PPN_META_OFF            1024
+ 
+@@ -79,6 +90,16 @@
+  * data came out; *st is the PPN's status byte either way. */
+ int ppn_read_page(int bus, int ce, uint32_t row, uint8_t *buf, uint32_t len, uint8_t *st);
+ 
++#ifdef PPN_WRITE
++/* k93 write path (nandwr): CE0 only, blocks PPN_FIRST_WRITABLE_BLOCK and up
++ * of each CAU (0-15 hold boot, Effaceable, NVRAM and firmware). */
++#define PPN_FIRST_WRITABLE_BLOCK 16
++int ppn_write_ok(int ce, uint32_t cau, uint32_t blk);
++int ppn_erase_block(int bus, int ce, uint32_t cau, uint32_t blk, uint8_t *st);
++int ppn_program_page(int bus, int ce, uint32_t cau, uint32_t blk, uint32_t pg,
++                     const uint8_t *buf, uint32_t len, uint8_t *st);
++#endif
++
+ #define PPN_FEATURE_POWER_STATE 0x180
+ #define PPN_PS_ASYNC            0x01
+ #define PPN_PS_DDR              0x0a
+--- upstream/nandctl.c	2026-11-30 17:11:34.994779400 -0600
++++ nandctl.c	2026-11-30 17:11:46.622902300 -0600
+@@ -249,7 +249,7 @@
+         uint32_t n = strtoul(argv[6], NULL, 0);
+         static uint8_t buf[PAGE_RAW] __attribute__((aligned(4))), sts[256];
+         char stname[256];
+-        if (cau > 1 || blk + n > 1064 || !ppn_claim(bus))
++        if (cau >= PPN_CAUS || blk + n > PPN_BLOCKS || !ppn_claim(bus))
+             return 1;
+         int out = strcmp(argv[7], "-") ? open(argv[7], O_WRONLY | O_CREAT | O_TRUNC, 0644) : 1;
+         snprintf(stname, sizeof(stname), "%s.st", strcmp(argv[7], "-") ? argv[7] : "/tmp/dump");
+--- upstream/ppn.c	2026-11-30 17:11:35.026426900 -0600
++++ ppn.c	2026-11-30 17:23:20.308726200 -0600
+@@ -108,6 +108,19 @@
+ 
+ /* FMC_CMD holds the first command byte and, for two-command sequences, the
+  * second one in bits 15:8. */
++#ifdef PPN_WRITE
++/* k93: erase and program, as the k93's iBEC does them (K93-PORT-NOTES.md,
++ * "Step 4, part 1"): 6A ROW D7 erases a block, 8A ROW <data> 17 programs a
++ * page, 79 waits for the array.  Only a build with -DPPN_WRITE (nandwr) knows
++ * these; nandctl, built without it, still refuses anything but READ_ONLY_OPS. */
++static const uint8_t WRITE_OPS[][2] = {
++    { 0x6a, 0xd7 },     /* erase one block (the last of a batch) */
++    { 0x8a, 0x00 },     /* program one page: address phase */
++    { 0x17, 0x00 },     /* program: confirm, after the data */
++    { 0x79, 0x00 },     /* wait for the array, then poll the status */
++};
++#endif
++
+ static void nand_cmd2(int bus, uint8_t op, uint8_t op2)
+ {
+     for (size_t i = 0; i < sizeof(READ_ONLY_OPS) / sizeof(READ_ONLY_OPS[0]); i++)
+@@ -115,6 +128,13 @@
+             W(fmc[bus], FMC_CMD, op | op2 << 8);
+             return;
+         }
++#ifdef PPN_WRITE
++    for (size_t i = 0; i < sizeof(WRITE_OPS) / sizeof(WRITE_OPS[0]); i++)
++        if (WRITE_OPS[i][0] == op && WRITE_OPS[i][1] == op2) {
++            W(fmc[bus], FMC_CMD, op | op2 << 8);
++            return;
++        }
++#endif
+     fprintf(stderr, "refusing NAND opcodes %02x %02x: not on the read-only list\n", op, op2);
+     exit(2);
+ }
+@@ -264,12 +284,22 @@
+ /* h2fmi_ppn_get_operation_status + h2fmi_get_nand_status: 77 7D, then let the
+  * FMC poll the status byte until bit 6 (ready) is up.  iBEC waits for the
+  * interrupt; here the raw FMC status bit 5 is polled instead. */
++static int status_poll(int bus, uint8_t *st);
++
+ static int ppn_status(int bus, uint8_t *st)
+ {
+     nand_cmd2(bus, 0x77, 0x7d);
+     W(fmc[bus], FMC_RW_CTRL, 3);
+     if (wait_done(fmc[bus], FMC_STATUS, 3, 3))
+         return -1;
++    return status_poll(bus, st);
++}
++
++/* The FMC polls the status byte until bit 6 (ready) is up (iBEC 0x9ff0806c,
++ * on the k93 too); split out of ppn_status so that the k93's write path can
++ * poll after its `79` (see PPN_WRITE below). */
++static int status_poll(int bus, uint8_t *st)
++{
+     clear_irqs(bus);
+     W(fmi[bus], FMI_INTEN, 0x100);
+     W(fmc[bus], FMC_IF_CTRL, R(fmc[bus], FMC_IF_CTRL) & ~0x100000u);
+@@ -423,3 +453,105 @@
+     device_reset(bus, on, if_ctrl);
+     return r;
+ }
++
++#ifdef PPN_WRITE
++/* ---- k93 write path (nandwr only) ------------------------------------------
++ * Blocks 0-15 of every CAU are never written: the flash partition table puts
++ * boot, Effaceable, NVRAM and firmware in ndrG blocks 0-15, and whichever way
++ * those map onto (CAU, block), blocks 0-15 of each CAU cover them.  iOS's FTL
++ * (fsys) is everything else, and it is what Linux takes. */
++
++int ppn_write_ok(int ce, uint32_t cau, uint32_t blk)
++{
++    if (ce != 0 || cau >= PPN_CAUS || blk >= PPN_BLOCKS || blk < PPN_FIRST_WRITABLE_BLOCK) {
++        fprintf(stderr, "refusing to write CE%d CAU%u block %u: only CE0, CAU < %d, "
++                "blocks %d-%d\n", ce, cau, blk, PPN_CAUS, PPN_FIRST_WRITABLE_BLOCK,
++                PPN_BLOCKS - 1);
++        return 0;
++    }
++    return 1;
++}
++
++/* iBEC 0x9ff07ba4: 79, then the status poll (0x9ff0806c) */
++static int ppn_wait_array(int bus, uint8_t *st)
++{
++    if (ppn_cmd1(bus, 0x79))
++        return -1;
++    return status_poll(bus, st);
++}
++
++/* iBEC h2fmi_ppn_erase_blocks (0x9ff07ee8) for one block: 6A ROW D7, 79 +
++ * poll, 77 7D + poll (the operation status: bit 4 = failed), 77. */
++int ppn_erase_block(int bus, int ce, uint32_t cau, uint32_t blk, uint8_t *st)
++{
++    uint32_t on = R(fmc[bus], FMC_ON), if_ctrl = R(fmc[bus], FMC_IF_CTRL);
++    uint8_t st79 = 0;
++    int r = -1;
++
++    *st = 0;
++    if (!ppn_write_ok(ce, cau, blk))
++        return -1;
++    W(fmc[bus], FMC_CE_CTRL, 1u << ce);
++    clear_irqs(bus);
++    if (ppn_cmd_addr_cmd(bus, 0x6a, 0xd7, PPN_ROW(cau, blk, 0), 3) == 0 &&
++        ppn_wait_array(bus, &st79) == 0 && ppn_status(bus, st) == 0)
++        r = (*st & 0x10) ? -1 : 0;
++    ppn_cmd1(bus, 0x77);
++    W(fmi[bus], FMI_CONTROL, 6);
++    W(fmc[bus], FMC_CE_CTRL, 0);
++    device_reset(bus, on, if_ctrl);
++    return r;
++}
++
++/* iBEC h2fmi_ppn_write_bootpage (0x9ff07c..) without the FMI's BCH: the PPN
++ * corrects its own pages.  8A ROW (RW_CTRL 9), the bytes by PIO in chunks of
++ * at most 1 KB as h2fmi_ppn_set_features does (FMI_CONFIG 5, PIO_CONFIG,
++ * FMI_CONTROL 5 = host to NAND, words into FMI_DATA, wait FMI_STATUS bit 1),
++ * 17, then 79 + poll (bit 4 = program failed).  len: a multiple of 4,
++ * normally PPN_PAGE_RAW. */
++int ppn_program_page(int bus, int ce, uint32_t cau, uint32_t blk, uint32_t pg,
++                     const uint8_t *buf, uint32_t len, uint8_t *st)
++{
++    uint32_t on = R(fmc[bus], FMC_ON), if_ctrl = R(fmc[bus], FMC_IF_CTRL);
++    uint32_t w[256];
++    int r = -1;
++
++    *st = 0;
++    if (!ppn_write_ok(ce, cau, blk) || pg >= PPN_PAGES || (len & 3) || len > PPN_PAGE_RAW)
++        return -1;
++    W(fmc[bus], FMC_CE_CTRL, 1u << ce);
++    W(fmi[bus], FMI_CONTROL, 6);
++    clear_irqs(bus);
++    nand_cmd(bus, 0x8a);
++    W(fmc[bus], FMC_ADDR0, PPN_ROW(cau, blk, pg));
++    W(fmc[bus], FMC_ADDRNUM, 2);                    /* three address bytes */
++    W(fmc[bus], FMC_RW_CTRL, 9);                    /* cmd + addr */
++    if (wait_done(fmc[bus], FMC_STATUS, 9, 9))
++        goto out;
++    for (uint32_t off = 0; off < len; ) {
++        uint32_t n = len - off > 0x400 ? 0x400 : len - off;
++        memcpy(w, buf + off, n);
++        W(fmi[bus], FMI_CONFIG, 5);
++        W(fmi[bus], FMI_PIO_CONFIG, (n << 8 & 0x7fc00) | 1);
++        W(fmi[bus], FMI_CONTROL, 5);
++        for (uint64_t t0 = now_us(); !(R(fmi[bus], FMI_DMA_STATUS) & 0x18); )
++            if (now_us() - t0 > 100000) {
++                fprintf(stderr, "timeout: FMI+0x1c = 0x%08x (data in, offset %u)\n",
++                        R(fmi[bus], FMI_DMA_STATUS), off);
++                goto out;
++            }
++        for (uint32_t i = 0; i < n / 4; i++)
++            W(fmi[bus], FMI_DATA, w[i]);
++        if (wait_done(fmi[bus], FMI_STATUS, 2, 2))
++            goto out;
++        off += n;
++    }
++    if (ppn_cmd1(bus, 0x17) == 0 && ppn_wait_array(bus, st) == 0)
++        r = (*st & 0x10) ? -1 : 0;
++out:
++    W(fmi[bus], FMI_CONTROL, 6);
++    W(fmc[bus], FMC_CE_CTRL, 0);
++    device_reset(bus, on, if_ctrl);
++    return r;
++}
++#endif

@@ -1,0 +1,446 @@
+[    0.000000] Booting Linux on physical CPU 0x900
+[    0.000000] Linux version 6.12.0-dirty (user@build-host) (arm-linux-gnueabihf-gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, GNU ld (GNU Binutils for Ubuntu) 2.42) #9 SMP Thu Nov  5 13:25:07 CST 2026
+[    0.000000] CPU: ARMv7 Processor [412fc095] revision 5 (ARMv7), cr=10c5387d
+[    0.000000] CPU: PIPT / VIPT nonaliasing data cache, VIPT aliasing instruction cache
+[    0.000000] OF: fdt: Machine model: Apple iPad 2 (iPad2,1)
+[    0.000000] earlycon: s3c6400 at MMIO 0x32500000 (options '')
+[    0.000000] printk: legacy bootconsole [s3c6400] enabled
+[    0.000000] printk: debug: skip boot console de-registration.
+[    0.000000] printk: debug: ignoring loglevel setting.
+[    0.000000] Memory policy: Data cache writealloc
+[    0.000000] efi: UEFI not found.
+[    0.000000] OF: reserved mem: 0x80000000..0x80000fff (4 KiB) nomap non-reusable cpu-reset@80000000
+[    0.000000] OF: reserved mem: 0x9f6fc000..0x9fafbfff (4096 KiB) nomap non-reusable framebuffer@9f6fc000
+[    0.000000] cma: Reserved 64 MiB at 0x9b000000 on node -1
+[    0.000000] Zone ranges:
+[    0.000000]   DMA      [mem 0x0000000080000000-0x000000009f5fffff]
+[    0.000000]   Normal   empty
+[    0.000000]   HighMem  empty
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000080000000-0x00000000801fffff]
+[    0.000000]   node   0: [mem 0x0000000080200000-0x000000009f5fffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000080000000-0x000000009f5fffff]
+[    0.000000] Cortex-A9 r2p5: errata 743622/751472, diagnostic register 0x840
+[    0.000000] percpu: Embedded 17 pages/cpu s40332 r8192 d21108 u69632
+[    0.000000] pcpu-alloc: s40332 r8192 d21108 u69632 alloc=17*4096
+[    0.000000] pcpu-alloc: [0] 0 [0] 1 
+[    0.000000] Kernel command line: earlycon=s3c6400,0x32500000 keep_bootcon lpj=5000000 root=/dev/ram0 rw rootwait panic=10 loglevel=8 ignore_loglevel g_cdc.host_addr=02:10:5a:05:00:01 g_cdc.dev_addr=02:10:5a:05:00:02 apple_pmu_charger.armed=1
+[    0.000000] Dentry cache hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 32768 (order: 5, 131072 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 128512
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=2, Nodes=1
+[    0.000000] trace event string verifier disabled
+[    0.000000] rcu: Hierarchical RCU implementation.
+[    0.000000] rcu: 	RCU event tracing is enabled.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.
+[    0.000000] NR_IRQS: 16, nr_irqs: 16, preallocated irqs: 16
+[    0.000000] apple-aic1: aic,1: SMP IPIs via IPI_SEND @0x2008 (32 vIPIs)
+[    0.000000] apple-aic1: aic,1: 192 IRQs, WHOAMI=0, CONFIG=0x10773 (EVENT@0x5004), escape=0
+[    0.000000] apple-aic1: AIC1-DIAG: bulk unmask ALL IRQs (6 banks)
+[    0.000000] apple-aic1: AIC1-DIAG: CPU CPSR=0x600000d3  (I=1  F=1)
+[    0.000000] apple-aic1: AIC1-DIAG: SW-firing hwirq 0 to test delivery pipeline
+[    0.000000] apple-aic1: AIC1-DIAG: SW0 cfg pre=0x10773 post=0x10773 EVENT pre=0x1006e post=0x10000
+[    0.000000] L2 CIF: +0x1020 0x0 -> 0x1, +0x1120 0x0 -> 0x80000100
+[    0.000000] L2C: DT/platform modifies aux control register: 0x02070000 -> 0x02470000
+[    0.000000] L2C-310 errata 727915 753970 769419 enabled
+[    0.000000] L2C-310 enabling early BRESP for Cortex-A9
+[    0.000000] L2C-310: disabling Cortex-A9 specific feature bits
+[    0.000000] L2C-310 dynamic clock gating enabled, standby mode disabled
+[    0.000000] L2C-310 cache controller enabled, 16 ways, 1024 kB
+[    0.000000] L2C-310: CACHE_ID 0x4100c4c5, AUX_CTRL 0x06470000
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] apple-wdt: CALIB: 50000555 CPU cycles per 1200013 ticks of 24 MHz => CPU = 1000000266 Hz
+[    0.000000] clocksource: apple-wdt-24m: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 79635851949 ns
+[    0.000001] sched_clock: 32 bits at 24MHz, resolution 41ns, wraps every 89478484971ns
+[    0.007846] Switching to timer-based delay loop, resolution 41ns
+[    0.013860] apple-wdt: CS: 24 MHz watchdog counter is now the clocksource, sched_clock and delay timer
+[    0.023191] pmccntr: clocksource at 1000000266 Hz (measured against the 24 MHz watchdog counter)
+[    0.032006] apple-pmu-timer: no pmu-timer node, staying tickless
+[    0.038205] Console: colour dummy device 80x30
+[    0.042501] printk: legacy console [tty0] enabled
+[    0.047248] Calibrating delay loop (skipped) preset value.. 1000.00 BogoMIPS (lpj=5000000)
+[    0.055492] CPU: Testing write buffer coherency: ok
+[    0.060376] CPU0: Spectre v2: using BPIALL workaround
+[    0.065434] pid_max: default: 32768 minimum: 301
+[    0.070150] Mount-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.077382] Mountpoint-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.086149] apple-aic1: AIC1-REARM: CONFIG=0x10773 (ENABLE=1) all lines masked, TARGET=CPU0, IPI live
+[    0.095273] CPU0: thread -1, cpu 0, socket 9, mpidr 80000900
+[    0.101744] Setting up static identity map for 0x80300000 - 0x80300060
+[    0.108574] rcu: Hierarchical SRCU implementation.
+[    0.113217] rcu: 	Max phase no-delay instances is 1000.
+[    0.118674] Timer migration: 1 hierarchy levels; 8 children per group; 1 crossnode level
+[    0.126765] apple-aic1: AIC-TIMER: timebase at 0x1e095251; trying the AIC's own timer (recipe from iBEC 12H321)
+[    0.336758] apple-aic1: AIC-TIMER: alias window 0x2000: nothing in 200 ms. CFG was 0x0, CNT 0x0 -> 0x0, STAT 0x0
+[    0.356824] apple-aic1: AIC-TIMER: cpu0 window 0x5000: a 10 ms shot fired after 10004 us (CFG was 0x0)
+[    0.366020] apple-aic1: AIC-TIMER: PASS -- clockevent registered at 24 MHz, one per CPU. The tick no longer needs a USB host.
+[    0.378075] EFI services will not be available.
+[    0.382626] smp: Bringing up secondary CPUs ...
+[    0.387648] CPU1: thread -1, cpu 1, socket 9, mpidr 80000901
+[    0.387662] CPU1: Spectre v2: using BPIALL workaround
+[    0.398431] smp: Brought up 1 node, 2 CPUs
+[    0.402385] SMP: Total of 2 processors activated (2000.00 BogoMIPS).
+[    0.408772] CPU: All CPU(s) started in SVC mode.
+[    0.413804] Memory: 395260K/514048K available (16384K kernel code, 2396K rwdata, 6804K rodata, 17408K init, 439K bss, 51648K reserved, 65536K cma-reserved, 0K highmem)
+[    0.429223] devtmpfs: initialized
+[    0.435323] VFP support v0.3: implementor 41 architecture 3 part 30 variant 9 rev 2
+[    0.443009] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    0.452736] futex hash table entries: 512 (order: 3, 32768 bytes, linear)
+[    0.463536] pinctrl core: initialized pinctrl subsystem
+[    0.469985] DMI not present or invalid.
+[    0.474466] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.482252] DMA: preallocated 256 KiB pool for atomic coherent allocations
+[    0.490910] thermal_sys: Registered thermal governor 'step_wise'
+[    0.490966] cpuidle: using governor menu
+[    0.501269] hw-breakpoint: found 5 (+1 reserved) breakpoint and 1 watchpoint registers.
+[    0.509151] hw-breakpoint: maximum watchpoint size is 4 bytes.
+[    0.516570] Serial: AMBA PL011 UART driver
+[    0.525472] apple-s5l8940x-gpio-pinctrl 3fa00000.gpio: interrupts quiesced as XNU does; NPL mode 0x1 -> 1
+[    0.534943] gpio gpiochip0: Static allocation of GPIO base is deprecated, use dynamic allocation.
+[    0.543907] gpio gpiochip0: (gpio): not an immutable chip, please consider fixing it!
+[    0.562217] iommu: Default domain type: Translated
+[    0.566915] iommu: DMA domain TLB invalidation policy: strict mode
+[    0.574274] usbcore: registered new interface driver usbfs
+[    0.579683] usbcore: registered new interface driver hub
+[    0.584969] usbcore: registered new device driver usb
+[    0.590734] pps_core: LinuxPPS API ver. 1 registered
+[    0.595556] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    0.604751] PTP clock support registered
+[    0.608739] EDAC MC: Ver: 3.0.0
+[    0.612091] scmi_core: SCMI protocol bus registered
+[    0.617557] Advanced Linux Sound Architecture Driver Initialized.
+[    0.624279] Bluetooth: Core ver 2.22
+[    0.627768] NET: Registered PF_BLUETOOTH protocol family
+[    0.633027] Bluetooth: HCI device and connection manager initialized
+[    0.639422] Bluetooth: HCI socket layer initialized
+[    0.644280] Bluetooth: L2CAP socket layer initialized
+[    0.649344] Bluetooth: SCO socket layer initialized
+[    0.664350] vgaarb: loaded
+[    0.668251] clocksource: Switched to clocksource apple-wdt-24m
+[    0.685287] NET: Registered PF_INET protocol family
+[    0.690227] IP idents hash table entries: 8192 (order: 4, 65536 bytes, linear)
+[    0.698365] tcp_listen_portaddr_hash hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    0.706612] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    0.714388] TCP established hash table entries: 4096 (order: 2, 16384 bytes, linear)
+[    0.722167] TCP bind hash table entries: 4096 (order: 4, 65536 bytes, linear)
+[    0.729413] TCP: Hash tables configured (established 4096 bind 4096)
+[    0.735690] UDP hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    0.742227] UDP-Lite hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    0.749301] NET: Registered PF_UNIX/PF_LOCAL protocol family
+[    0.775385] RPC: Registered named UNIX socket transport module.
+[    0.781197] RPC: Registered udp transport module.
+[    0.785882] RPC: Registered tcp transport module.
+[    0.790626] RPC: Registered tcp-with-tls transport module.
+[    0.796086] RPC: Registered tcp NFSv4.1 backchannel transport module.
+[    0.804073] PCI: CLS 0 bytes, default 64
+[    0.808995] Initialise system trusted keyrings
+[    0.813559] workingset: timestamp_bits=30 max_order=17 bucket_order=0
+[    0.820239] squashfs: version 4.0 (2009/01/31) Phillip Lougher
+[    0.992773] Key type asymmetric registered
+[    0.996756] Asymmetric key parser 'x509' registered
+[    1.001729] io scheduler mq-deadline registered
+[    1.006175] io scheduler kyber registered
+[    1.010247] io scheduler bfq registered
+[    1.023994] ledtrig-cpu: registered to indicate activity on CPUs
+[    1.031526] simple-framebuffer 9f6fc000.framebuffer: preferring "memory-region" over "reg" property
+[    1.040582] simple-framebuffer 9f6fc000.framebuffer: framebuffer at 0x9f6fc000, 0x400000 bytes
+[    1.049145] simple-framebuffer 9f6fc000.framebuffer: format=a8r8g8b8, mode=1024x768x32, linelength=4096
+[    1.063534] Console: switching to colour frame buffer device 128x48
+[    1.073672] simple-framebuffer 9f6fc000.framebuffer: fb0: simplefb registered!
+[    1.152088] Serial: 8250/16550 driver, 5 ports, IRQ sharing enabled
+[    1.161931] msm_serial: driver initialized
+[    1.166596] 32800000.serial: ttySAC1 at MMIO 0x32800000 (irq = 49, base_baud = 1500000) is a APPLE S5L
+[    1.176183] serial serial0: tty port ttySAC1 registered
+[    1.181518] SuperH (H)SCI(F) driver initialized
+[    1.186220] STMicroelectronics ASC driver initialized
+[    1.191370] STM32 USART driver initialized
+[    1.201090] apple-sgx 35100000.gpu: SGX543MP2 rev 1.2.2, 2 core(s) up, clocks on
+[    1.209287] apple-sgx 35100000.gpu: [drm] screen: 1024x768 at 0x9f6fc000, through the 2D engine
+[    1.239414] [drm] Initialized apple_sgx 0.1.0 for 35100000.gpu on minor 0
+[    1.246155] apple-sgx 35100000.gpu: [drm] render node: buffers at GPU 0x80800000-0xf0000000, code base 0x9a000000
+[    1.257926] brd: module loaded
+[    1.267394] loop: module loaded
+[    1.300239] apple-h2fmi 31200000.flash-controller: bus 0: FMC_ON=0x00000001 IF_CTRL=0x00022020
+[    1.310823] apple-h2fmi 31200000.flash-controller: bus 1: FMC_ON=0x00000001 IF_CTRL=0x00022020
+[    1.322761] apple-h2fmi 31200000.flash-controller: 4 dies, 1064 blocks of 4096 KiB each, read-only
+[    1.336663] spi-s5l8940x 32100000.spi: S5L8940X SPI, powered: CLKDIV 4 reads back 0x1, CONFIG 0x4018, 0 chip select GPIOs.
+[    1.354124] CAN device driver interface
+[    1.360481] bgmac_bcma: Broadcom 47xx GBit MAC driver loaded
+[    1.368700] e1000e: Intel(R) PRO/1000 Network Driver
+[    1.375435] e1000e: Copyright(c) 1999 - 2015 Intel Corporation.
+[    1.383199] igb: Intel(R) Gigabit Ethernet Network Driver
+[    1.390428] igb: Copyright (c) 2007-2014 Intel Corporation.
+[    1.403272] UDC core: g_cdc: couldn't find an available UDC
+[    1.411528] SPI driver apple-z2 has no spi_device_id for apple,z2-multitouch
+[    1.422696] i2c_dev: i2c /dev entries driver
+[    1.431010] hx-i2c 33200000.i2c: Hx I2C core rev 1, clkdiv 15.
+[    1.445734] apple-pmu-i2c 0-003c: PMU 000: 82 01 24 60 00 00 00 00 00 00 4f 05 22 60 58 00
+[    1.462186] apple-pmu-i2c 0-003c: PMU 010: 00 69 00 00 00 00 00 00 00 00 00 00 10 00 00 00
+[    1.478559] apple-pmu-i2c 0-003c: PMU 020: dd f9 61 a0 00 18 50 00 00 c8 a0 b8 e0 9b f0 0a
+[    1.494944] apple-pmu-i2c 0-003c: PMU 030: 0a 0a 18 0e 10 0f 18 12 0a 17 14 05 00 02 02 3f
+[    1.511331] apple-pmu-i2c 0-003c: PMU 040: d0 ff d6 00 01 2a 00 ff 72 35 8c 00 71 00 5b 3f
+[    1.527706] apple-pmu-i2c 0-003c: PMU 050: 4b 3f 3d 3f 19 40 0f 0d 0b 08 00 41 00 5c 07 08
+[    1.544103] apple-pmu-i2c 0-003c: PMU 060: 00 11 49 09 09 09 da bb bb bb ea 09 49 b9 c8 fa
+[    1.560505] apple-pmu-i2c 0-003c: PMU 070: b9 b9 b9 12 12 02 10 02 12 12 12 12 00 b4 b4 f4
+[    1.576886] apple-pmu-i2c 0-003c: PMU 080: 2e 02 0e 00 14 00 ff 00 ff 00 ff 00 ff 77 78 77
+[    1.593282] apple-pmu-i2c 0-003c: PMU 090: 79 78 77 79 77 78 05 00 00 00 e0 9b 00 00 00 0f
+[    1.609651] apple-pmu-i2c 0-003c: PMU 0a0: 00 00 01 ff 35 d4 e4 6a c6 e4 a7 50 00 36 10 40
+[    1.625987] apple-pmu-i2c 0-003c: PMU 0b0: 00 00 00 00 00 e0 6b 00 00 00 00 00 00 00 00 00
+[    1.642302] apple-pmu-i2c 0-003c: PMU 0c0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[    1.658576] apple-pmu-i2c 0-003c: PMU 0d0: da 02 3f 14 00 00 00 00 00 00 00 00 00 00 00 00
+[    1.674798] apple-pmu-i2c 0-003c: PMU 0e0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[    1.690939] apple-pmu-i2c 0-003c: PMU 0f0: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+[    1.708111] apple-sgx 35100000.gpu: Direct firmware load for apple/sgx543.fw failed with error -2
+[    1.713413] apple-pmu-wled 33200000.i2c:pmu@3c:wled@d0: backlight 1746/2047, on
+[    1.718774] apple-sgx 35100000.gpu: no apple/sgx543.fw (./cascadia a5 firmware): -2
+[    1.724095] hx-i2c 33400000.i2c: Hx I2C core rev 1, clkdiv 15.
+[    1.729540] apple-sgx 35100000.gpu: microkernel did not start: -2
+[    1.853141] apple-hdq-battery 32a00000.hdq: bq27540: 100%, 4156 mV, -589 mA, 5906/5925 mAh, 306 cycles
+[    1.865674] apple-pmu-charger 33200000.i2c:pmu@3c:charger@3d: 0x3d = 0x02 (100 mA) at probe, VBUS on, armed
+[    1.880768] Bluetooth: HCI UART driver ver 2.3
+[    1.886901] Bluetooth: HCI UART protocol H4 registered
+[    1.893826] Bluetooth: HCI UART protocol Broadcom registered
+[    1.902612] hci_uart_bcm serial0-0: supply vbat not found, using dummy regulator
+[    1.903176] sdhci: Secure Digital Host Controller Interface driver
+[    1.919621] sdhci: Copyright(c) Pierre Ossman
+[    1.926632] Synopsys Designware Multimedia Card Interface Driver
+[    1.935264] sdhci-pltfm: SDHCI platform and OF driver helper
+[    1.945245] usbcore: registered new interface driver usbhid
+[    1.952440] usbhid: USB HID core driver
+[    1.960174] st-accel-i2c 1-001d: supply vdd not found, using dummy regulator
+[    1.968927] st-accel-i2c 1-001d: supply vddio not found, using dummy regulator
+[    1.977867] iio iio:device0: failed to read Who-Am-I register.
+[    1.990507] NET: Registered PF_INET6 protocol family
+[    1.998335] Segment Routing with IPv6
+[    2.003613] In-situ OAM (IOAM) with IPv6
+[    2.009141] sit: IPv6, IPv4 and MPLS over IPv4 tunneling driver
+[    2.017082] NET: Registered PF_PACKET protocol family
+[    2.023691] can: controller area network core
+[    2.029615] NET: Registered PF_CAN protocol family
+[    2.035886] can: raw protocol
+[    2.040358] can: broadcast manager protocol
+[    2.046031] can: netlink gateway - max_hops=1
+[    2.052185] Bluetooth: RFCOMM TTY layer initialized
+[    2.058572] Bluetooth: RFCOMM socket layer initialized
+[    2.065185] Bluetooth: RFCOMM ver 1.11
+[    2.070392] Bluetooth: BNEP (Ethernet Emulation) ver 1.3
+[    2.077135] Bluetooth: BNEP socket layer initialized
+[    2.083548] Bluetooth: HIDP (Human Interface Emulation) ver 1.2
+[    2.090923] Bluetooth: HIDP socket layer initialized
+[    2.097613] Key type dns_resolver registered
+[    2.103576] ThumbEE CPU extension supported.
+[    2.109299] Registering SWP/SWPB emulation handler
+[    2.115529] apple-sof-timer: SOF-TIMER: not needed -- the AIC timer is the tick, SOF interrupts stay off.
+[    2.135189] Loading compiled-in X.509 certificates
+[    2.147865] apple-aic1: LATE-SMOKE: CPSR=0xa0000013 (I=0 F=0) CONFIG=0x10773 (ENABLE=1) handler_entries=527
+[    2.159409] apple-aic1: LATE-SMOKE: firing SW_SET hwirq 0
+[    2.216433] apple-aic1: LATE-SMOKE: after SW_SET+50ms: CPSR=0x60000013 (I=0 F=0) handler_entries=549 (delta=22)
+[    2.228170] apple-aic1: LATE-SMOKE: PASS -- CPU takes AIC1 IRQ exception. Look for per-line enable / MASK readback lying.
+[    2.241941] phy-apple-s5l-usb 36000000.phy: Apple S5L USB PHY probe
+[    2.250118] phy-apple-s5l-usb 36000000.phy: Apple S5L USB PHY registered
+[    2.260322] dwc2 36100000.usb: supply vusb_d not found, using dummy regulator
+[    2.269203] dwc2 36100000.usb: supply vusb_a not found, using dummy regulator
+[    2.278838] phy-apple-s5l-usb 36000000.phy: PHY init start
+[    2.285857] PHY dump pre: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    2.303615] phy-apple-s5l-usb 36000000.phy: usb-complex pre: OTG(88)=0x000002ff EHCI(89)=0x00000200 OHCI0(90)=0x00000200 OHCI1(91)=0x00000200
+[    2.319825] phy-apple-s5l-usb 36000000.phy: usb-complex OTG(88) now 0x000002ff
+[    2.328933] PHY dump post-gates: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    2.348702] PHY dump post-init: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    2.367476] phy-apple-s5l-usb 36000000.phy: PHY init done
+[    2.367737] Bluetooth: hci0: BCM: chip id 49
+[    2.369708] dwc2 36100000.usb: EPs: 9, dedicated fifos, 2024 entries in SPRAM
+[    2.390724] Bluetooth: hci0: BCM: features 0x07
+[    2.397540] using host ethernet address: 02:10:5a:05:00:01
+[    2.397548] using self ethernet address: 02:10:5a:05:00:02
+[    2.405792] g_cdc gadget.0: HOST MAC 02:10:5a:05:00:01
+[    2.420226] g_cdc gadget.0: MAC 02:10:5a:05:00:02
+[    2.426841] g_cdc gadget.0: CDC Composite Gadget, version: King Kamehameha Day 2008
+[    2.436422] g_cdc gadget.0: g_cdc ready
+[    2.442203] phy-apple-s5l-usb 36000000.phy: PHY init start
+[    2.449604] PHY dump pre: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    2.468111] phy-apple-s5l-usb 36000000.phy: usb-complex pre: OTG(88)=0x000002ff EHCI(89)=0x00000200 OHCI0(90)=0x00000200 OHCI1(91)=0x00000200
+[    2.485203] phy-apple-s5l-usb 36000000.phy: usb-complex OTG(88) now 0x000002ff
+[    2.494711] PHY dump post-gates: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    2.515399] PHY dump post-init: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    2.535162] phy-apple-s5l-usb 36000000.phy: PHY init done
+[    2.535430] Bluetooth: hci0: BCM4329C0
+[    2.537675] dwc2 36100000.usb: bound driver g_cdc
+[    2.540194] Bluetooth: hci0: BCM43291A0 (003.001.013) build 0000
+[    2.545919] apple-z2 spi0.0: supply hv not found, using dummy regulator
+[    2.550597] Bluetooth: hci0: BCM43291A0 'brcm/BCM43291A0.hcd' Patch
+[    2.553386] input: S5L8940X Capacitive TouchScreen as /devices/platform/soc@30000000/32100000.spi/spi_master/spi0/spi0.0/input/input0
+[    2.560169] dwc2 36100000.usb: new device is high-speed
+[    2.613447] cs35l19 0-0040: error -ENXIO: no answer
+[    2.624280] cs35l19 0-0041: error -ENXIO: no answer
+[    2.635808] printk: legacy console [netcon0] enabled
+[    2.643158] netconsole: network logging started
+[    2.650925] input: gpio-keys as /devices/platform/gpio-keys/input/input1
+[    2.660133] phy-apple-s5l-usb 36000000.phy: host PHY on: EHCI(89)=0x000002ff OHCI0(90)=0x000002ff usb-complex=0x80000084
+[    2.668863] cfg80211: Loading compiled-in X.509 certificates for regulatory database
+[    2.673342] ehci-platform 36400000.usb: EHCI Host Controller
+[    2.675700] dwc2 36100000.usb: new device is high-speed
+[    2.684093] Loaded X.509 cert 'sforshee: 00b28ddf47aef9cea7'
+[    2.686145] ehci-platform 36400000.usb: new USB bus registered, assigned bus number 1
+[    2.690314] Loaded X.509 cert 'wens: 61c038651aabdcf94bd0ac7ff06c7248db18c600'
+[    2.726754] clk: Disabling unused clocks
+[    2.732737] PM: genpd: Disabling unused power domains
+[    2.732845] dwc2 36100000.usb: new address 31
+[    2.734917] ALSA device list:
+[    2.751458]   No soundcards found.
+[    2.756935] platform regulatory.0: Direct firmware load for regulatory.db failed with error -2
+[    2.759239] Warning: unable to open an initial console.
+[    2.767645] cfg80211: failed to load regulatory.db
+[    2.782327] ehci-platform 36400000.usb: irq 56, io mem 0x36400000
+[    2.808280] ehci-platform 36400000.usb: USB 2.0 started, EHCI 1.00
+[    2.816772] usb usb1: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.12
+[    2.827206] usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[    2.836580] usb usb1: Product: EHCI Host Controller
+[    2.843538] usb usb1: Manufacturer: Linux 6.12.0-dirty ehci_hcd
+[    2.851481] usb usb1: SerialNumber: 36400000.usb
+[    2.858698] hub 1-0:1.0: USB hub found
+[    2.864391] hub 1-0:1.0: 3 ports detected
+[    2.885711] Freeing unused kernel image (initmem) memory: 17408K
+[    2.894313] Run /init as init process
+[    2.899797]   with arguments:
+[    2.904470]     /init
+[    2.908404]   with environment:
+[    2.913165]     HOME=/
+[    2.917086]     TERM=linux
+[    2.943868] P105: stage1 start
+[    2.957614]   V: [    0.000000] apple-wdt: CALIB: 50000555 CPU cycles per 1200013 ticks of 24 MHz => CPU = 1000000266 Hz
+[    2.970693]   V: [    0.000000] clocksource: apple-wdt-24m: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 79635851949 ns
+[    2.986261]   V: [    0.013860] apple-wdt: CS: 24 MHz watchdog counter is now the clocksource, sched_clock and delay timer
+[    2.999356]   V: [    0.086149] apple-aic1: AIC1-REARM: CONFIG=0x10773 (ENABLE=1) all lines masked, TARGET=CPU0, IPI live
+[    3.012394]   V: [    0.126765] apple-aic1: AIC-TIMER: timebase at 0x1e095251; trying the AIC's own timer (recipe from iBEC 12H321)
+[    3.028183]   V: [    0.336758] apple-aic1: AIC-TIMER: alias window 0x2000: nothing in 200 ms. CFG was 0x0, CNT 0x0 -> 0x0, STAT 0x0
+[    3.044280]   V: [    0.356824] apple-aic1: AIC-TIMER: cpu0 window 0x5000: a 10 ms shot fired after 10004 us (CFG was 0x0)
+[    3.057670]   V: [    0.366020] apple-aic1: AIC-TIMER: PASS -- clockevent registered at 24 MHz, one per CPU. The tick no longer needs a USB host.
+[    3.074888]   V: [    0.668251] clocksource: Switched to clocksource apple-wdt-24m
+[    3.084702]   V: [    2.115529] apple-sof-timer: SOF-TIMER: not needed -- the AIC timer is the tick, SOF interrupts stay off.
+[    3.098376]   V: [    2.147865] apple-aic1: LATE-SMOKE: CPSR=0xa0000013 (I=0 F=0) CONFIG=0x10773 (ENABLE=1) handler_entries=527
+[    3.114154]   V: [    2.159409] apple-aic1: LATE-SMOKE: firing SW_SET hwirq 0
+[    3.123631]   V: [    2.216433] apple-aic1: LATE-SMOKE: after SW_SET+50ms: CPSR=0x60000013 (I=0 F=0) handler_entries=549 (delta=22)
+[    3.140033]   V: [    2.228170] apple-aic1: LATE-SMOKE: PASS -- CPU takes AIC1 IRQ exception. Look for per-line enable / MASK readback lying.
+[    3.157491] P105: forcing USB re-enumeration
+[    3.301827] phy-apple-s5l-usb 36000000.phy: PHY init start
+[    3.309497] PHY dump pre: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    3.328403] phy-apple-s5l-usb 36000000.phy: usb-complex pre: OTG(88)=0x000002ff EHCI(89)=0x000002ff OHCI0(90)=0x000002ff OHCI1(91)=0x00000200
+[    3.345823] phy-apple-s5l-usb 36000000.phy: usb-complex OTG(88) now 0x000002ff
+[    3.355473] PHY dump post-gates: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    3.376379] PHY dump post-init: PWR=0x00000006 CLK=0x00000001 RST=0x00000000 U1C=0x00000006 R30=0x00000000 R34=0x00000000 R40=0x00000349 U44=0x00000f13 U60=0x00000200
+[    3.396361] phy-apple-s5l-usb 36000000.phy: PHY init done
+[    3.404269] dwc2 36100000.usb: bound driver g_cdc
+[    3.416182] Bluetooth: hci0: BCM: features 0x07
+[    3.428313] Bluetooth: hci0: BCM43291A0 37.4 MHz Class 1.5 Olympic Second Module
+[    3.438253] Bluetooth: hci0: BCM43291A0 (003.001.013) build 0221
+[    3.573791] dwc2 36100000.usb: new device is high-speed
+[    3.685608] dwc2 36100000.usb: new device is high-speed
+[    3.742768] dwc2 36100000.usb: new address 32
+[    3.784893] P105: UDC state=configured after 8 polls
+[    3.801817]   UDC: 36100000.usb state=configured function=g_cdc speed=high-speed
+[    3.816098] P105: net interfaces: lo sit0 usb0 
+[    3.843975]   usb0: addr=10.55.0.2/24 carrier=1 mac=02:10:5a:05:00:02
+[    3.858558] P105: ACM nodes: /dev/ttyGS0 
+[    3.868740] P105: trying NFS root 10.55.0.1:/srv/cascadia-root
+[    5.031536] P105: NFS root mounted (try 1)
+[    5.612824] P105: switching root to 10.55.0.1:/srv/cascadia-root
+[    5.925925] P105: stage2 on nfs root
+[    6.199592] P105: ACM console started on ttyGS0, running from RAM (/run/rescue)
+[    6.222052] P105: dropbear on port 22 (keys only)
+[    6.290187] P105: NFS transport events traced (cat /sys/kernel/tracing/trace)
+[    6.318116] [182] Jan 01 00:00:05 Running in background
+[    6.376410] P105: touch -- enable_download (gpio 140) held low
+[    6.384957] P105: touch -- z2-boot started with /lib/firmware/K93.mtprops (/tmp/z2boot.log)
+[    6.486506] Z2-OPEN: enter
+[    6.491255] P105: fbkeyboard on /dev/input/event0
+[    6.491472] Z2-OPEN: regulator_enable pmuclk (clock_enable-pmu, PMU GPIO0 @ 0x61)
+[    6.503410] P105: stage2 done, shell on tty0
+[    6.511272] Z2-OPEN: regu_pmuclk ret=0
+[    6.526744] Z2-OPEN: regulator_enable hv
+[    6.532776] Z2-OPEN: regu_hv ret=0
+[    6.544311] Z2-OPEN: regulator_enable core
+[    6.550303] P105: starting X11 on the framebuffer
+[    6.553461] Z2-OPEN: regu_core ret=0
+[    6.568456] Z2-OPEN: reset=0
+[    6.573204] Z2-OPEN: cs=1
+[    6.577700] Z2-OPEN: clk_prepare_enable (Cmwp!)
+[    6.584006] touchclk: PWM channel 2 running, 366 + 366 ticks of 24000000 Hz = 32786 Hz (control 0x4001)
+[    6.595280] Z2-OPEN: clk ret=0
+[    6.602728] Z2-OPEN: enable_irq
+[    6.607533] Z2-OPEN: done
+[    6.727338] spi_master spi0: controller up: CLKCFG 0x1 CONFIG 0x4018 PIN 0x6 CLKDIV 4
+[    6.736896] apple-z2 spi0.0: xfer len=4 tx=00 00 00 00 rx=ff ff ff ff tx_compl=4 rx_compl=4 st=0x400033
+[    6.755215] apple-z2 spi0.0: xfer len=16 tx=1a a1 18 e1 rx=1f 01 48 79 tx_compl=16 rx_compl=16 st=0x400033
+[    6.777300] input: fbkeyboard as /devices/virtual/input/input2
+[    6.791019] apple-z2 spi0.0: xfer len=16384 tx=18 e1 30 01 rx=48 79 48 79 tx_compl=16384 rx_compl=16384 st=0x400033
+[    6.825363] apple-z2 spi0.0: xfer len=16384 tx=42 88 dd 09 rx=48 79 48 79 tx_compl=16384 rx_compl=16384 st=0x400033
+[    6.858887] apple-z2 spi0.0: xfer len=16384 tx=01 19 00 40 rx=48 79 48 79 tx_compl=16384 rx_compl=16384 st=0x400033
+[    6.871298] apple-z2 spi0.0: xfer len=764 tx=c0 90 00 00 rx=48 79 48 79 tx_compl=764 rx_compl=764 st=0x400033
+[    6.884710] apple-z2 spi0.0: xfer len=2 tx=1a a1 00 00 rx=4b c1 48 79 tx_compl=2 rx_compl=2 st=0x400033
+[    6.898973] apple-z2 spi0.0: xfer len=1024 tx=18 e1 30 01 rx=48 79 48 79 tx_compl=1024 rx_compl=1024 st=0x400033
+[    7.335855] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.356602] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.377309] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.397977] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.418458] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.439022] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.459707] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.479809] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.499864] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.519409] apple-z2 spi0.0: no frame after 4 tries: 4f 81 4f 81 4f
+[    7.586559] P105: X11 on :0, x11vnc on 5900 (ssh -L 5900:10.55.0.2:5900)
+[    7.608298] random: crng init done
+[   13.059272] platform s5l-audio-card.0.auto: deferred probe pending: (reason unknown)
+[   14.047661] [215] Jan 01 00:00:13 Child connection from 10.55.0.1:34288
+[   14.201660] [215] Jan 01 00:00:13 Exit before auth from <10.55.0.1:34288>: Exited normally
+[   20.968066] [233] Jan 01 00:00:20 Child connection from 10.55.0.1:34294
+[   21.164157] [233] Jan 01 00:00:20 Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:Op/2FhJs1winNedr/1IHiwMhWYa9g9zM74WfGtIL2Is from 10.55.0.1:34294
+[   21.164176] 
+[   21.219754] [233] Jan 01 00:00:20 Exit (root) from <10.55.0.1:34294>: Disconnect received
+[   22.283437] ehci-platform 36400000.usb: remove, state 4
+[   22.288584] usb usb1: USB disconnect, device number 1
+[   22.294339] ehci-platform 36400000.usb: USB bus 1 deregistered
+[   23.358271] phy-apple-s5l-usb 36000000.phy: host PHY on: EHCI(89)=0x000002ff OHCI0(90)=0x000002ff usb-complex=0x80000084
+[   23.369064] ehci-platform 36400000.usb: EHCI Host Controller
+[   23.374719] ehci-platform 36400000.usb: new USB bus registered, assigned bus number 1
+[   23.383564] ehci-platform 36400000.usb: irq 56, io mem 0x36400000
+[   23.408259] ehci-platform 36400000.usb: USB 2.0 started, EHCI 1.00
+[   23.414475] usb usb1: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.12
+[   23.422638] usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[   23.429872] usb usb1: Product: EHCI Host Controller
+[   23.434734] usb usb1: Manufacturer: Linux 6.12.0-dirty ehci_hcd
+[   23.440683] usb usb1: SerialNumber: 36400000.usb
+[   23.445693] hub 1-0:1.0: USB hub found
+[   23.449352] hub 1-0:1.0: 3 ports detected
+[   30.790368] [264] Jan 01 00:00:30 Child connection from 10.55.0.1:57606
+[   30.975129] [264] Jan 01 00:00:30 Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:Op/2FhJs1winNedr/1IHiwMhWYa9g9zM74WfGtIL2Is from 10.55.0.1:57606
+[   30.975148] 
+[   31.146805] [264] Jan 01 00:00:30 Exit (root) from <10.55.0.1:57606>: Disconnect received
+[   38.578542] ehci-platform 36400000.usb: remove, state 4
+[   38.583645] usb usb1: USB disconnect, device number 1
+[   38.589456] ehci-platform 36400000.usb: USB bus 1 deregistered
+[   39.638272] phy-apple-s5l-usb 36000000.phy: host PHY on: EHCI(89)=0x000002ff OHCI0(90)=0x000002ff usb-complex=0x80000084
+[   39.649069] ehci-platform 36400000.usb: EHCI Host Controller
+[   39.654721] ehci-platform 36400000.usb: new USB bus registered, assigned bus number 1
+[   39.663519] ehci-platform 36400000.usb: irq 56, io mem 0x36400000
+[   39.688257] ehci-platform 36400000.usb: USB 2.0 started, EHCI 1.00
+[   39.694483] usb usb1: New USB device found, idVendor=1d6b, idProduct=0002, bcdDevice= 6.12
+[   39.702645] usb usb1: New USB device strings: Mfr=3, Product=2, SerialNumber=1
+[   39.709878] usb usb1: Product: EHCI Host Controller
+[   39.714741] usb usb1: Manufacturer: Linux 6.12.0-dirty ehci_hcd
+[   39.720691] usb usb1: SerialNumber: 36400000.usb
+[   39.725762] hub 1-0:1.0: USB hub found
+[   39.729419] hub 1-0:1.0: 3 ports detected
+[   56.490035] [332] Jan 01 00:00:56 Child connection from 10.55.0.1:58436
+[   56.684552] [332] Jan 01 00:00:56 Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:Op/2FhJs1winNedr/1IHiwMhWYa9g9zM74WfGtIL2Is from 10.55.0.1:58436
+[   56.684571] 
+[   56.763145] [332] Jan 01 00:00:56 Exit (root) from <10.55.0.1:58436>: Disconnect received
+[   70.546139] [349] Jan 01 00:01:10 Child connection from 10.55.0.1:54610
+[   70.732505] [349] Jan 01 00:01:10 Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:Op/2FhJs1winNedr/1IHiwMhWYa9g9zM74WfGtIL2Is from 10.55.0.1:54610
+[   70.732523] 
+[   70.788284] [349] Jan 01 00:01:10 Exit (root) from <10.55.0.1:54610>: Disconnect received
+[   93.398983] [361] Jan 01 00:01:32 Child connection from 10.55.0.1:47370
+[   93.589973] [361] Jan 01 00:01:33 Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:Op/2FhJs1winNedr/1IHiwMhWYa9g9zM74WfGtIL2Is from 10.55.0.1:47370
+[   93.589993] 

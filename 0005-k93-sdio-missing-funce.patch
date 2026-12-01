@@ -1,0 +1,51 @@
+From: cascadia-k93
+Subject: [PATCH] mmc: sdio: tolerate a CIS with no FUNCE tuple (BCM4329 on iPad 2)
+
+Measured on the k93: the BCM4329 common CIS is MANFID + VERS_1 + one vendor
+tuple, no FUNCE.  Without the fixup the core sets a 0 Hz clock after the CIS
+read and byte-mode CMD53 uses a block size of 0.  See K93-PORT-NOTES.md.
+
+--- a/drivers/mmc/core/card.h
++++ b/drivers/mmc/core/card.h
+@@ -180,6 +180,29 @@
+ 	card->quirk_max_rate = data;
+ }
+ 
++/*
++ * Some BCM4329 parts -- the iPad 2's, whose CIS Apple programs -- carry no
++ * FUNCE tuple at all: the common CIS holds only MANFID, VERS_1 and a vendor
++ * tuple.  Without FUNCE the core is left with cis.max_dtr = 0, programs a
++ * 0 Hz bus clock after reading the CIS, and every command after that times
++ * out; and each function's max_blksize is 0, so byte-mode CMD53 goes out
++ * with a block size of 0.  Only when FUNCE really was missing, give the card
++ * the SDIO default-speed limit and size byte-mode transfers from the block
++ * size the function driver programs.
++ */
++static inline void __maybe_unused sdio_missing_funce_quirk(struct mmc_card *card,
++							   int data)
++{
++	if (card->cis.max_dtr)
++		return;
++
++	pr_info("%s: SDIO card %04x:%04x has no FUNCE tuple, assuming %d Hz\n",
++		mmc_hostname(card->host), card->cis.vendor, card->cis.device,
++		data);
++	card->cis.max_dtr = data;
++	card->quirks |= MMC_QUIRK_BLKSZ_FOR_BYTE_MODE;
++}
++
+ static inline void __maybe_unused wl1251_quirk(struct mmc_card *card,
+ 					       int data)
+ {
+--- a/drivers/mmc/core/quirks.h
++++ b/drivers/mmc/core/quirks.h
+@@ -156,6 +156,9 @@
+ 
+ 
+ static const struct mmc_fixup __maybe_unused sdio_fixup_methods[] = {
++	SDIO_FIXUP(SDIO_VENDOR_ID_BROADCOM, SDIO_DEVICE_ID_BROADCOM_4329,
++		   sdio_missing_funce_quirk, 25000000),
++
+ 	SDIO_FIXUP(SDIO_VENDOR_ID_TI_WL1251, SDIO_DEVICE_ID_TI_WL1251,
+ 		   add_quirk, MMC_QUIRK_NONSTD_FUNC_IF),
+ 

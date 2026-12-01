@@ -1,0 +1,51 @@
+--- a/tools/mtdump/mtlog.c
++++ b/tools/mtdump/mtlog.c
+@@ -56,6 +56,18 @@
+ kern_return_t mach_timebase_info(struct mach_timebase_info *);
+ uint64_t mach_absolute_time(void);
+ 
++/* Which IOService to trace.  k93 (iPad 2) carries a Zephyr2 digitizer and
++ * names it AppleMultitouchZ2SPI; p105 (iPad mini 1), which upstream brought
++ * this up on, carries an N1 part.  mtdump.c already probes this same list --
++ * mtlog hardcoded p105's, so on k93 it printed "no AppleMultitouchN1SPI" and
++ * exited.  Ordered k93 first; AppleMultitouchSPI is the family superclass and
++ * only matches if neither subclass does. */
++static const char *const mt_classes[] = {
++    "AppleMultitouchZ2SPI",
++    "AppleMultitouchN1SPI",
++    "AppleMultitouchSPI",
++};
++
+ static void hexline(const char *tag, const uint8_t *p, unsigned n)
+ {
+     unsigned i;
+@@ -73,6 +85,7 @@
+     io_connect_t conn = 0;
+     uint64_t addr = 0, size = 0, on = 1, off = 0, t, t0 = 0, end;
+     uint32_t n, kind, type;
++    unsigned ci;
+     unsigned secs = argc > 1 ? (unsigned)atoi(argv[1]) : 60, nrec = 0;
+     kern_return_t kr;
+     void *q;
+@@ -80,11 +93,19 @@
+     setvbuf(stdout, NULL, _IOLBF, 0);
+     mach_timebase_info(&tb);
+ 
+-    svc = IOServiceGetMatchingService(0, IOServiceMatching("AppleMultitouchN1SPI"));
++    for(ci = 0; ci < sizeof(mt_classes) / sizeof(mt_classes[0]); ci++) {
++        svc = IOServiceGetMatchingService(0, IOServiceMatching(mt_classes[ci]));
++        if(svc)
++            break;
++    }
+     if(!svc) {
+-        printf("no AppleMultitouchN1SPI\n");
++        printf("no AppleMultitouch*SPI service -- tried");
++        for(ci = 0; ci < sizeof(mt_classes) / sizeof(mt_classes[0]); ci++)
++            printf(" %s", mt_classes[ci]);
++        printf("\n");
+         return 1;
+     }
++    printf("service: %s\n", mt_classes[ci]);
+     for(type = 0; type < 4; type++) {
+         kr = IOServiceOpen(svc, mach_task_self_, type, &conn);
+         if(!kr)

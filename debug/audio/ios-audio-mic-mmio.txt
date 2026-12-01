@@ -1,0 +1,13 @@
+== i2s0 00-0c
+== dump 0x8945d000, 0x10 bytes asked, 0x10 read
+  8945d000  +000: 00000181 03000081 01feca06 00000000
+== i2s0 30-3c
+== dump 0x8945d030, 0x8 bytes asked, 0x8 read
+  8945d030  +000: 00001000 01feca06
+== dump 0x8945d03c, 0x4 bytes asked, 0x4 read
+  8945d03c  +000: 00024600
+== cdma 20
+== dump 0x89674000, 0x20 bytes asked, 0x20 read
+  89674000  +000: 02010018 000000a4 00190038 fe76ffd0
+  89674010  +010: 9da74020 9e7ce220 00000000 00000000
+sh: head: command not found

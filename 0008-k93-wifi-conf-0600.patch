@@ -1,0 +1,22 @@
+k93: wifi writes /run/wifi/wpa_supplicant.conf mode 0600 (it held the PSK)
+
+Against the p105 initramfs tree, after 0007 (workhorse ~/k93/initramfs-root).
+start() wrote the config under the default umask, so it came out 0644 and
+any user could read the networks' keys (the PSK hash). Now umask 077 in a
+subshell; the old file is removed first, because a file left by an earlier
+start keeps its mode. In bundle clean18.
+
+--- a/usr/bin/wifi
++++ b/usr/bin/wifi
+@@ -111,7 +111,10 @@
+ # start FILE... -- wpa_supplicant on these networks, then DHCP
+ start() {
+     mkdir -p $RUN
+-    { echo "ctrl_interface=$RUN/ctrl"; cat "$@"; } > $CONF
++    # the networks' keys: root only.  rm first: a file left by an earlier
++    # start keeps its old (0644) mode, which umask does not change.
++    rm -f $CONF
++    ( umask 077; { echo "ctrl_interface=$RUN/ctrl"; cat "$@"; } > $CONF )
+     stop
+     wpa_supplicant -B -i $IF -c $CONF -P $RUN/wpa.pid >/dev/null 2>&1 \
+         || die "wpa_supplicant did not start"

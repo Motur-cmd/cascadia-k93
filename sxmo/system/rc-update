@@ -1,0 +1,4 @@
+#!/bin/sh
+# /usr/local/sbin/rc-update -- k93 shim: no OpenRC runlevels here. What runs
+# at boot is /etc/k93/session (bluetoothd included), so add/del are no-ops.
+exit 0

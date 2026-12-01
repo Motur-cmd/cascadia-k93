@@ -1,0 +1,66 @@
+== firmware
+  packet type Z2
+  49916 bytes, starts                   18 e1 30 01 30 bb 00 00 00 00 00 eb f0 18 e5 9f
+  calibration /lib/firmware/mtcal.bin, 1024 bytes, starts                   4e 50 01 02 00 00 00 00 00 43 34 33 42 39 52 30 ...
+== [t+0.14 s] opened  PMU 20..27: fd f9 61 a0 00 18 50 00
+   dwc2 otgctl 000d0000 gintsts 04008038 gintmsk d00c3cc4 dsts 00236800
+   aic mask deebe7ff ffffffff ffffffff ff7fffff
+   irq: 51=0 32100000.spi 52=10 33200000.i2c 53=0 33400000.i2c 54=9143 36100000.usb 55=0 apple-z2 56=0 ehci_hcd:usb1 57=0 Home 58=0 Hold 59=0 Up 60=0 Down 61=0 Switch
+== clock and PMU GPIO0 after open
+  PMU 0x61 = 13
+  open: GPIO63 no edges in 100 ms, stuck at 0 (139264 samples)
+== reset
+  idle transfer -> ff ff ff ff
+  boot ATTN: yes
+  HBPP check ->    1f 01 48 79 48 79 48 79 48 79 48 79 48 79 48 79
+== download
+  ATTN after download: yes
+  ack 4bc1 (firmware accepted)
+== calibration (MTSPIBootloader_Z2: prox first, then the panel's)
+  calibration: 1024 bytes to 1000c000, every packet 4bc1
+== performCalibSeq (MTSPIBootloader_Z2)
+  read  10008ffc = 5a02002a
+   Z2 version 0x5a02002a
+  write 10001c04 <- 000018da (mask 00001fff): ack 4ad1
+  write 10001c08 <- 00840000 (mask 00ff0000): ack 4ad1
+  write 1000300c <- 00000005 (mask 00000085): ack 4ad1
+  write 1000304c <- 00000020 (mask ffffffff): ack 4ad1
+  read  10003800 = 00000000
+  calib request -> 48 79
+  ATTN during calibration: no
+  calibration ack 4969
+== execute
+  EXECUTE          1d 53 18 00 10 00 00 01 00 00 00 29
+  ATTN after execute: yes
+== [t+0.70 s] executed  PMU 20..27: fd f9 61 a0 00 18 50 00
+   dwc2 otgctl 000d0000 gintsts 04008038 gintmsk d00c3cc4 dsts 0034d800
+   aic mask deebe7ff ffffffff ffffffff ff7fffff
+   irq: 51=0 32100000.spi 52=10 33200000.i2c 53=0 33400000.i2c 54=13369 36100000.usb 55=12 apple-z2 56=0 ehci_hcd:usb1 57=0 Home 58=0 Hold 59=0 Up 60=0 Down 61=0 Switch
+== post-boot (iOS, logs/ios-mtlog1.txt)
+  cmd ee 00 ->                   4a d1 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e2 00 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e2 00 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  device info: family 81, max packet 20353
+  GET d1 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  GET d3 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 ...
+       ...         4f
+  GET d0 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  GET a1 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  GET d9 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 ...
+       ...         4f 81 4f 81 4f
+  bf = 9b 0b 0b 02, af = 00, twice (userspace, what starts the scan)
+  cmd e4 bf ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e1 00 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e4 af ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e1 00 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e4 bf ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e1 00 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e4 af ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+  cmd e1 00 ->                   4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81 4f 81
+== [t+0.76 s] bf/af sent  PMU 20..27: fd f9 61 a0 00 18 50 00
+   dwc2 otgctl 000d0000 gintsts 04008028 gintmsk d00c3cc4 dsts 0036a000
+   aic mask deebe7ff ffffffff ffffffff ff7fffff
+   irq: 51=0 32100000.spi 52=10 33200000.i2c 53=0 33400000.i2c 54=13674 36100000.usb 55=12 apple-z2 56=0 ehci_hcd:usb1 57=0 Home 58=0 Hold 59=0 Up 60=0 Down 61=0 Switch
+  before READY: GPIO63 no edges in 102 ms, stuck at 0 (102400 samples)
+  metrics x 0..0 y 0..0
+== READY -- touch the glass; reports go to the kernel

@@ -1,0 +1,29 @@
+# Apple firmware NEVER goes in this repository.
+#
+# The upstream project ships no Apple blobs by design, and neither does this
+# one. Everything here is derived from firmware you supply yourself: Apple
+# still serves both 8.4.1 IPSWs from secure-appldnld.apple.com, and the
+# decryption keys are published on theapplewiki. See README.md.
+*.ipsw
+*.img3
+*.dfu
+*.dec
+*.bin
+*.dtb
+work/
+ipsw/
+repo/
+venv/
+__pycache__/
+
+# Build outputs: patched iBSS/iBEC are derived from Apple firmware.
+build/
+
+# Local build/run artifacts. Not secrets, just noise that must never be
+# staged by a "commit often" reflex.
+*.log
+# ...but boot logs from the hardware ARE evidence and are kept.
+!boot-logs/*.log
+fw-k93/
+iBoot32Patcher
+backup-presync-*/

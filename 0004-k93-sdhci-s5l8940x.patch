@@ -1,0 +1,298 @@
+diff --git a/drivers/mmc/host/Kconfig b/drivers/mmc/host/Kconfig
+index 7199cb0bd..1681346ea 100644
+--- a/drivers/mmc/host/Kconfig
++++ b/drivers/mmc/host/Kconfig
+@@ -427,6 +427,18 @@ config MMC_SDHCI_MILBEAUT
+ 
+ 	  If unsure, say N.
+ 
++config MMC_SDHCI_S5L8940X
++	tristate "SDHCI support for the Apple S5L8940X (A5) SDIO host"
++	depends on MMC_SDHCI_PLTFM
++	depends on OF && (ARCH_APPLE_S5L || COMPILE_TEST)
++	select MMC_SDHCI_IO_ACCESSORS
++	help
++	  The SDIO host of the Apple A5 (S5L8940X), which carries the
++	  Wi-Fi chip on the iPad 2.  A standard SDHCI 3.00 controller with
++	  no DMA engine of its own; this driver runs it in PIO mode.
++
++	  If unsure, say N.
++
+ config MMC_SDHCI_IPROC
+ 	tristate "SDHCI support for the BCM2835 & iProc SD/MMC Controller"
+ 	depends on ARCH_BCM2835 || ARCH_BCM_IPROC || ARCH_BRCMSTB || COMPILE_TEST
+diff --git a/drivers/mmc/host/Makefile b/drivers/mmc/host/Makefile
+index 3ccffebbe..d876d6cac 100644
+--- a/drivers/mmc/host/Makefile
++++ b/drivers/mmc/host/Makefile
+@@ -91,6 +91,7 @@ obj-$(CONFIG_MMC_SDHCI_OF_SPARX5)	+= sdhci-of-sparx5.o
+ obj-$(CONFIG_MMC_SDHCI_OF_MA35D1)	+= sdhci-of-ma35d1.o
+ obj-$(CONFIG_MMC_SDHCI_BCM_KONA)	+= sdhci-bcm-kona.o
+ obj-$(CONFIG_MMC_SDHCI_IPROC)		+= sdhci-iproc.o
++obj-$(CONFIG_MMC_SDHCI_S5L8940X)	+= sdhci-s5l8940x.o
+ obj-$(CONFIG_MMC_SDHCI_NPCM)		+= sdhci-npcm.o
+ obj-$(CONFIG_MMC_SDHCI_MSM)		+= sdhci-msm.o
+ obj-$(CONFIG_MMC_SDHCI_ST)		+= sdhci-st.o
+diff --git a/drivers/mmc/host/sdhci-s5l8940x.c b/drivers/mmc/host/sdhci-s5l8940x.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/mmc/host/sdhci-s5l8940x.c
+@@ -0,0 +1,258 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * SDHCI glue for the Apple S5L8940X (A5) SDIO host -- ADT /arm-io/sdio.
++ *
++ * What is known about the block (K93-PORT-NOTES.md, "On-device test",
++ * 2026-11-28), read on an iPad2,1 with only its PMGR power state on:
++ *
++ *   0xfe  host controller version 0x0002   SDHCI 3.00
++ *   0x40  capabilities 0x69a530b0          48 MHz base and timeout clocks,
++ *                                          1024-byte blocks, 8-bit, HS,
++ *                                          3.3 V only, NO SDMA, NO ADMA2
++ *   0x44  capabilities_1 0                 no UHS modes
++ *
++ * There is no DMA engine in the controller.  iOS drives it from the IOP,
++ * which feeds the data port (base + 0x20) from CDMA channel 3.  This driver
++ * runs it in PIO mode, which the SDHCI core does on its own once the
++ * capabilities say no SDMA/ADMA; the quirks only make that explicit.
++ *
++ * Register access is 32-bit only.  Only 32-bit reads have ever been seen to
++ * work on this block, and narrow MMIO to an unknown SoC bus is a gamble, so
++ * 8- and 16-bit accesses are emulated -- with the TRANSFER_MODE/COMMAND and
++ * BLOCK_SIZE/BLOCK_COUNT pairs shadowed until the command is issued, as in
++ * sdhci-iproc.c, because a read-modify-write of TRANSFER_MODE would
++ * otherwise also write COMMAND and start a command early.  If narrow access
++ * turns out to work, this can be dropped for the plain accessors.
++ *
++ * The clock is the block's PMGR power state (apple,s5l8940x-pmgr-clk-gate
++ * on 0x3f1010b8, device-clocks id 0x38).  Its rate is NOT the SD base
++ * clock; the base clock comes from the capabilities register, so this
++ * driver does not provide get_max_clock.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/mmc/host.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/regulator/consumer.h>
++
++#include "sdhci-pltfm.h"
++
++#define REG_OFFSET_IN_BITS(reg)	((reg) << 3 & 0x18)
++
++struct sdhci_s5l8940x {
++	u32 shadow_cmd;
++	u32 shadow_blk;
++	bool is_cmd_shadowed;
++	bool is_blk_shadowed;
++};
++
++static inline struct sdhci_s5l8940x *to_priv(struct sdhci_host *host)
++{
++	return sdhci_pltfm_priv(sdhci_priv(host));
++}
++
++static u32 s5l_readl(struct sdhci_host *host, int reg)
++{
++	return readl(host->ioaddr + reg);
++}
++
++static void s5l_writel(struct sdhci_host *host, u32 val, int reg)
++{
++	writel(val, host->ioaddr + reg);
++}
++
++static u16 s5l_readw(struct sdhci_host *host, int reg)
++{
++	struct sdhci_s5l8940x *priv = to_priv(host);
++	u32 val;
++
++	if (reg == SDHCI_TRANSFER_MODE && priv->is_cmd_shadowed)
++		val = priv->shadow_cmd;
++	else if ((reg == SDHCI_BLOCK_SIZE || reg == SDHCI_BLOCK_COUNT) &&
++		 priv->is_blk_shadowed)
++		val = priv->shadow_blk;
++	else
++		val = s5l_readl(host, reg & ~3);
++
++	return (val >> REG_OFFSET_IN_BITS(reg)) & 0xffff;
++}
++
++static u8 s5l_readb(struct sdhci_host *host, int reg)
++{
++	return (s5l_readl(host, reg & ~3) >> REG_OFFSET_IN_BITS(reg)) & 0xff;
++}
++
++static void s5l_writew(struct sdhci_host *host, u16 val, int reg)
++{
++	struct sdhci_s5l8940x *priv = to_priv(host);
++	u32 shift = REG_OFFSET_IN_BITS(reg);
++	u32 mask = 0xffff << shift;
++	u32 oldval, newval;
++
++	if (reg == SDHCI_COMMAND) {
++		/* Issuing a command: flush the block info first. */
++		if (priv->is_blk_shadowed) {
++			s5l_writel(host, priv->shadow_blk, SDHCI_BLOCK_SIZE);
++			priv->is_blk_shadowed = false;
++		}
++		oldval = priv->is_cmd_shadowed ? priv->shadow_cmd :
++			 s5l_readl(host, SDHCI_TRANSFER_MODE);
++		priv->is_cmd_shadowed = false;
++	} else if ((reg == SDHCI_BLOCK_SIZE || reg == SDHCI_BLOCK_COUNT) &&
++		   priv->is_blk_shadowed) {
++		oldval = priv->shadow_blk;
++	} else {
++		oldval = s5l_readl(host, reg & ~3);
++	}
++	newval = (oldval & ~mask) | ((u32)val << shift);
++
++	if (reg == SDHCI_TRANSFER_MODE) {
++		/* Held until COMMAND, which shares its 32-bit word. */
++		priv->shadow_cmd = newval;
++		priv->is_cmd_shadowed = true;
++	} else if (reg == SDHCI_BLOCK_SIZE || reg == SDHCI_BLOCK_COUNT) {
++		priv->shadow_blk = newval;
++		priv->is_blk_shadowed = true;
++	} else {
++		s5l_writel(host, newval, reg & ~3);
++	}
++}
++
++static void s5l_writeb(struct sdhci_host *host, u8 val, int reg)
++{
++	u32 shift = REG_OFFSET_IN_BITS(reg);
++	u32 oldval = s5l_readl(host, reg & ~3);
++	u32 newval = (oldval & ~(0xffu << shift)) | ((u32)val << shift);
++
++	s5l_writel(host, newval, reg & ~3);
++}
++
++static const struct sdhci_ops sdhci_s5l8940x_ops = {
++	.read_l = s5l_readl,
++	.read_w = s5l_readw,
++	.read_b = s5l_readb,
++	.write_l = s5l_writel,
++	.write_w = s5l_writew,
++	.write_b = s5l_writeb,
++	.set_clock = sdhci_set_clock,
++	.set_bus_width = sdhci_set_bus_width,
++	.reset = sdhci_reset,
++	.set_uhs_signaling = sdhci_set_uhs_signaling,
++};
++
++static const struct sdhci_pltfm_data sdhci_s5l8940x_pdata = {
++	.ops = &sdhci_s5l8940x_ops,
++	.quirks = SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_BROKEN_ADMA,
++	/* A v3.00 host with zeroed preset registers (all read 0 at reset). */
++	.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
++};
++
++
++/*
++ * The Wi-Fi chip's 32 kHz sleep clock (PMU wlan_lpo, "lpo-supply").  It
++ * must run before the card is powered: without it the BCM4329's PMU never
++ * brings its backplane up and the chip dies shortly after attach
++ * (K93-PORT-NOTES.md, 2026-11-28).  It belongs to the SDIO slot, not to the
++ * USB PHY it was wired to on p105.
++ */
++static void sdhci_s5l8940x_lpo_off(void *data)
++{
++	regulator_disable(data);
++}
++
++static int sdhci_s5l8940x_lpo_on(struct device *dev)
++{
++	struct regulator *lpo;
++	int ret;
++
++	lpo = devm_regulator_get_optional(dev, "lpo");
++	if (IS_ERR(lpo)) {
++		ret = PTR_ERR(lpo);
++		if (ret == -ENODEV) {
++			dev_warn(dev, "no lpo-supply: the SDIO card has no sleep clock\n");
++			return 0;
++		}
++		return dev_err_probe(dev, ret, "lpo-supply\n");
++	}
++	ret = regulator_enable(lpo);
++	if (ret)
++		return dev_err_probe(dev, ret, "enabling lpo-supply\n");
++	ret = devm_add_action_or_reset(dev, sdhci_s5l8940x_lpo_off, lpo);
++	if (ret)
++		return ret;
++	msleep(10);	/* a few 32 kHz periods before REG_ON goes high */
++	return 0;
++}
++
++static int sdhci_s5l8940x_probe(struct platform_device *pdev)
++{
++	struct sdhci_pltfm_host *pltfm_host;
++	struct sdhci_host *host;
++	int ret;
++
++	host = sdhci_pltfm_init(pdev, &sdhci_s5l8940x_pdata,
++				sizeof(struct sdhci_s5l8940x));
++	if (IS_ERR(host))
++		return PTR_ERR(host);
++	pltfm_host = sdhci_priv(host);
++
++	/*
++	 * The PMGR power state must be on before the first register access:
++	 * without it the block is not decoded at all and reads return
++	 * whatever the fabric last drove (0x0015006b on the bench).
++	 */
++	pltfm_host->clk = devm_clk_get_enabled(&pdev->dev, NULL);
++	if (IS_ERR(pltfm_host->clk)) {
++		ret = dev_err_probe(&pdev->dev, PTR_ERR(pltfm_host->clk),
++				    "power state (clock) unavailable\n");
++		goto err_free;
++	}
++
++	dev_info(&pdev->dev, "version 0x%04x caps 0x%08x/0x%08x\n",
++		 s5l_readl(host, SDHCI_SLOT_INT_STATUS) >> 16,
++		 s5l_readl(host, SDHCI_CAPABILITIES),
++		 s5l_readl(host, SDHCI_CAPABILITIES_1));
++
++	ret = sdhci_s5l8940x_lpo_on(&pdev->dev);
++	if (ret)
++		goto err_free;
++
++	ret = mmc_of_parse(host->mmc);
++	if (ret)
++		goto err_free;
++	sdhci_get_of_property(pdev);
++
++	ret = sdhci_add_host(host);
++	if (ret)
++		goto err_free;
++	return 0;
++
++err_free:
++	sdhci_pltfm_free(pdev);
++	return ret;
++}
++
++static const struct of_device_id sdhci_s5l8940x_of_match[] = {
++	{ .compatible = "apple,s5l8940x-sdhci" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sdhci_s5l8940x_of_match);
++
++static struct platform_driver sdhci_s5l8940x_driver = {
++	.driver = {
++		.name = "sdhci-s5l8940x",
++		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
++		.of_match_table = sdhci_s5l8940x_of_match,
++		.pm = &sdhci_pltfm_pmops,
++	},
++	.probe = sdhci_s5l8940x_probe,
++	.remove_new = sdhci_pltfm_remove,
++};
++module_platform_driver(sdhci_s5l8940x_driver);
++
++MODULE_DESCRIPTION("SDHCI driver for the Apple S5L8940X SDIO host");
++MODULE_LICENSE("GPL");

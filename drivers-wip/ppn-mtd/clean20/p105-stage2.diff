@@ -1,0 +1,10 @@
+--- p105-stage2.before-clean20	2026-11-29 21:50:05.869210197 +0000
++++ p105-stage2	2026-12-01 00:12:57.971683457 +0000
+@@ -49,6 +49,7 @@
+ # an NFS root at every boot, so the line is filled in here, every boot.
+ case "$ROOTTYPE" in
+     nfs*) where="the root is NFS\n  from the host's machine." ;;
++    ubifs) where="the root is UBIFS on the iPad's own NAND\n  (ubi0:rootfs)." ;;
+     *)    where="the root sits in RAM." ;;
+ esac
+ if grep -q @ROOT@ /etc/motd 2>/dev/null; then

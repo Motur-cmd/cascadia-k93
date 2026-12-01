@@ -1,0 +1,15 @@
+Upstream's stubs/*.tbd are TBD v4 and are left byte-identical to the
+cascadia tree.  build-mtdump-k93.sh derives stubs-v1/ from them at build time
+via tbd4to1.py, because Xcode 10.1's ld64 reads v1/v2/v3 only.
+
+One symbol had to be ADDED to upstream's libSystem list for mtdump to link
+under the iOS 12.1 SDK:
+
+    ___snprintf_chk
+
+That is _FORTIFY_SOURCE rewriting snprintf(); upstream's list has plain
+_snprintf only, which is what a different SDK vintage emitted.  build.sh
+anticipates exactly this -- "Add a symbol there when the linker asks for one."
+
+mtlog, the tool this port actually needs, does not use snprintf and links
+without it.
