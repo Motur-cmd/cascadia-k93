@@ -9,6 +9,15 @@ This is a port of [Project Cascadia](https://github.com/rzxvx/Project-Cascadia)
 Both are A5 devices on the same iBoot build train (iBoot-2261.30.37, iOS 8.4.1
 12H321), so Cascadia's work served as a template rather than only a reference.
 
+> **Upstream has its own iPad 2 board now.** Project Cascadia's `k93` board
+> (its `devices/a5`, merged in parallel with this work) supports the iPad 2
+> booted from a jailbroken iOS, with features this repo lacks, such as the
+> cameras. **Start there** if you want a maintained tree. What this repo adds
+> is Linux as the *only* OS: the root filesystem on the NAND (MTD + UBI,
+> iOS erased), a Pico checkm8 boot with no iOS at all, and a touch terminal
+> UI. Offered upstream in
+> [Project-Cascadia#67](https://github.com/rzxvx/Project-Cascadia/issues/67).
+
 > **Status: experimental, but daily-usable on one device.** Expect to read the
 > notes and adapt things. Installing it **erases iOS** from the iPad.
 
